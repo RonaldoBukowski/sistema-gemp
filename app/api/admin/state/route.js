@@ -1,0 +1,16 @@
+import { NextResponse } from "next/server";
+import { readState, checkAdmin, safeMember, blobConfigured } from "../../../../lib/store";
+export const dynamic = "force-dynamic";
+export async function GET(req) {
+  if (!checkAdmin(req)) return NextResponse.json({ error: "Não autorizado." }, { status: 401 });
+  const s = await readState();
+  return NextResponse.json({
+    blobConfigured: blobConfigured(),
+    settings: s.settings,
+    events: [...s.events].sort((a, b) => new Date(a.startsAt) - new Date(b.startsAt)),
+    members: s.members.map(safeMember),
+    charges: [...s.charges].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt)),
+    registrations: [...s.registrations].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt)),
+    notices: [...s.notices].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt)),
+  }, { headers: { "Cache-Control": "no-store" } });
+}
