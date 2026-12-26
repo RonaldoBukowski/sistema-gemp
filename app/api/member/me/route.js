@@ -9,11 +9,25 @@ export async function POST(req) {
   const member = s.members.find((m) => m.id === memberId);
   if (!member) return NextResponse.json({ error: "Membro não encontrado." }, { status: 404 });
   const registrations = s.registrations.filter((r) => r.memberId === memberId)
-    .map((r) => ({ ...r, event: s.events.find((e) => e.id === r.eventId) || null }))
+    .map((r) => { const ev = s.events.find((e) => e.id === r.eventId); const { googleUid, ...safeEv } = ev || {}; return { ...r, event: ev ? safeEv : null }; })
     .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
   const charges = s.charges.filter((c) => c.memberId === memberId)
     .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
   const notices = s.notices.filter((n) => n.active !== false)
     .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt)).slice(0, 10);
-  return NextResponse.json({ member: safeMember(member), registrations, charges, notices });
+  // escala confirmada do próprio membro + avisos individuais (só os dele)
+  const myShifts = (s.shifts || []).filter((sh) => sh.status === "confirmada")
+    .flatMap((sh) => (sh.assignments || [])
+      .filter((a) => a.memberId === memberId)
+      .map((a) => {
+        const ev = s.events.find((e) => e.id === a.eventId);
+        return ev ? { shiftId: sh.id, month: sh.month, workerType: a.workerType,
+          event: { id: ev.id, title: ev.title, startsAt: ev.startsAt, endsAt: ev.endsAt || null, location: ev.location } } : null;
+      }).filter(Boolean))
+    .sort((a, b) => new Date(a.event.startsAt) - new Date(b.event.startsAt));
+  const memberNotices = (s.memberNotices || []).filter((n) => n.memberId === memberId)
+    .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt)).slice(0, 30);
+  return NextResponse.json({ member: safeMember(member), registrations, charges, notices,
+    myShifts, memberNotices,
+    unreadMemberNotices: memberNotices.filter((n) => !n.readAt).length });
 }

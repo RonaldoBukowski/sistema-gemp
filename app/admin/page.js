@@ -1,9 +1,10 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
-import { fmtDateTime, fmtMoney, fmtDate, toLocalInputValue } from "../../lib/format";
+import { fmtDateTime, fmtMoney, fmtDate, toLocalInputValue, groupEventsByMonth, monthKeyOf, monthLabel, currentMonthKey } from "../../lib/format";
+import { shiftEventsForMonth } from "../../lib/shifts";
 const CATS = ["Trabalhos/Umbanda", "Junta Médica", "Eventos", "Reuniões", "Cursos/Escola"];
 const SECTORS = ["Secretaria", "Tesouraria", "Coordenação"];
-const TABS = ["Resumo", "Eventos", "Inscrições", "Membros", "Cobranças", "Avisos", "Configurações"];
+const TABS = ["Resumo", "Eventos", "Escalas", "Inscrições", "Membros", "Cobranças", "Avisos", "Configurações"];
 
 export default function Admin() {
   const [password, setPassword] = useState("");
@@ -13,7 +14,10 @@ export default function Admin() {
   const [error, setError] = useState("");
   const [msg, setMsg] = useState("");
   const [evForm, setEvForm] = useState({ title: "", category: "Eventos", startsAt: "", endsAt: "", location: "GEMP — Alvorada/RS", description: "", capacity: 0, price: 0 });
-  const [memForm, setMemForm] = useState({ name: "", cpf: "", whatsapp: "", email: "", group: "", password: "" });
+  const [memForm, setMemForm] = useState({ name: "", cpf: "", whatsapp: "", email: "", group: "", password: "", workerType: null });
+  const [memberFilter, setMemberFilter] = useState("todos");
+  const [shiftMonth, setShiftMonth] = useState(currentMonthKey());
+  const [shiftPer, setShiftPer] = useState({ perEntidade: "", perCambao: "" });
   const [chargeForm, setChargeForm] = useState({ description: "Mensalidade", amount: "", dueDate: "", memberId: "", allMembers: false });
   const [noticeForm, setNoticeForm] = useState({ sector: "Secretaria", title: "", body: "" });
   const [settingsForm, setSettingsForm] = useState(null);
@@ -177,7 +181,12 @@ export default function Admin() {
               {evForm.id && <button className="btn ghost narrow" onClick={() => setEvForm({ title: "", category: "Eventos", startsAt: "", endsAt: "", location: "GEMP — Alvorada/RS", description: "", capacity: 0, price: 0 })}>Cancelar edição</button>}
             </div>
           </div>
-          {state.events.map((ev) => (
+          {groupEventsByMonth(state.events).map((g) => (
+            <section key={g.key} className="month-section">
+              <div className="month-head"><h2 style={{ fontSize: 20 }}>{g.label}</h2>
+                {g.isCurrent && <span className="badge atual">Mês atual</span>}
+                <span className="count">{g.events.length} {g.events.length === 1 ? "evento" : "eventos"}</span></div>
+              {g.events.map((ev) => (
             <div className="card" key={ev.id}>
               <b>{ev.title}</b> <span className="chip">{ev.category}</span>{ev.source === "google" && <span className="chip">Google Agenda</span>}
               <span className="muted small" style={{ textTransform: "capitalize" }}>{fmtDateTime(ev.startsAt)} · {ev.price > 0 ? fmtMoney(ev.price) : "Gratuito"}{ev.capacity > 0 ? ` · ${ev.capacity} vagas` : ""}{ev.active === false ? " · INATIVO" : ""}</span>
@@ -187,9 +196,98 @@ export default function Admin() {
                 <button className="btn danger small narrow" onClick={() => confirm("Excluir este evento?") && action("deleteEvent", { id: ev.id }, "Evento excluído.")}>Excluir</button>
               </div>
             </div>
+              ))}
+            </section>
           ))}
         </>
       )}
+
+
+      {tab === "Escalas" && (() => {
+        const shift = (state.shifts || []).find((x) => x.month === shiftMonth);
+        const evs = shiftEventsForMonth(state.events, shiftMonth);
+        const workers = state.members.filter((m) => m.active !== false && m.workerType);
+        const entidades = workers.filter((m) => m.workerType === "entidade");
+        const camboes = workers.filter((m) => m.workerType === "cambao");
+        const assignments = shift?.assignments || [];
+        async function setAssignments(next, okMsg) {
+          await action("saveShiftAssignments", { id: shift.id, assignments: next }, okMsg);
+        }
+        return (
+          <>
+            <div className="card">
+              <h3>Escala de médiuns — trabalhos de Umbanda</h3>
+              <p className="muted small">O sistema sugere o rodízio (trabalha um, folga no próximo, equilibrando as quantidades) entre os trabalhadores marcados como Entidade/Cambão na aba Membros. A sugestão é rascunho: ajuste, confirme, exporte e dispare o aviso para cada membro no aplicativo.</p>
+              <div className="row">
+                <label>Mês<input type="month" value={shiftMonth} onChange={(e) => setShiftMonth(e.target.value)} /></label>
+                <label>Entidades por trabalho<input type="number" min="1" placeholder={entidades.length ? String(Math.ceil(entidades.length / 2)) : "—"}
+                  value={shiftPer.perEntidade} onChange={(e) => setShiftPer({ ...shiftPer, perEntidade: e.target.value })} /></label>
+                <label>Cambões por trabalho<input type="number" min="1" placeholder={camboes.length ? String(Math.ceil(camboes.length / 2)) : "—"}
+                  value={shiftPer.perCambao} onChange={(e) => setShiftPer({ ...shiftPer, perCambao: e.target.value })} /></label>
+              </div>
+              <p className="muted small">{evs.length} trabalho(s) de Umbanda em {monthLabel(shiftMonth)} · {entidades.length} entidade(s) · {camboes.length} cambão(ões) marcados.</p>
+              <div className="row">
+                <button className="btn narrow" onClick={() => action("generateShift",
+                  { month: shiftMonth, perEntidade: shiftPer.perEntidade, perCambao: shiftPer.perCambao },
+                  "Sugestão de rodízio gerada (rascunho).")}>Gerar sugestão de rodízio</button>
+                {shift && shift.status !== "confirmada" && (
+                  <button className="btn narrow" onClick={() => action("confirmShift", { id: shift.id }, "Escala confirmada.")}>Confirmar escala</button>
+                )}
+                {shift?.status === "confirmada" && <>
+                  <button className="btn narrow" onClick={async () => {
+                    const d = await action("dispatchShiftNotices", { id: shift.id });
+                    if (d) setMsg(`Avisos disparados: ${d.noticesCreated} novo(s), ${d.noticesSkipped} já avisado(s).`);
+                  }}>Disparar avisos no aplicativo</button>
+                  <button className="btn ghost narrow" onClick={async () => {
+                    const d = await action("exportShift", { id: shift.id, format: "csv" });
+                    if (d?.rows) downloadCsv(`escala-${shiftMonth}.csv`, d.rows);
+                  }}>⬇ Exportar CSV</button>
+                  <button className="btn ghost narrow" onClick={async () => {
+                    const d = await action("exportShift", { id: shift.id, format: "whatsapp" });
+                    if (d?.text) { await navigator.clipboard.writeText(d.text).catch(() => {}); setMsg("Lista copiada — é só colar no WhatsApp."); }
+                  }}>Copiar lista p/ WhatsApp</button>
+                </>}
+                {shift && <button className="btn danger narrow" onClick={() => confirm("Excluir a escala deste mês?") && action("deleteShift", { id: shift.id }, "Escala excluída.")}>Excluir escala</button>}
+              </div>
+              {shift && <p className="small">Status: <span className={`badge ${shift.status === "confirmada" ? "confirmada-escala" : "rascunho"}`}>{shift.status}</span>
+                {shift.notifiedAt ? ` · avisos disparados em ${fmtDateTime(shift.notifiedAt)}` : ""}</p>}
+            </div>
+            {!evs.length && <p className="muted">Nenhum trabalho de Umbanda neste mês.</p>}
+            {evs.map((ev) => {
+              const assigned = assignments.filter((a) => a.eventId === ev.id);
+              const available = workers.filter((m) => !assigned.some((a) => a.memberId === m.id));
+              return (
+                <div className="card" key={ev.id}>
+                  <b>{ev.title}</b> <span className="muted small" style={{ textTransform: "capitalize" }}>{fmtDateTime(ev.startsAt)}</span>
+                  {["entidade", "cambao"].map((type) => (
+                    <div key={type} style={{ marginTop: 8 }}>
+                      <span className="chip">{type === "entidade" ? "Entidades" : "Cambões"}</span>
+                      {assigned.filter((a) => a.workerType === type).map((a) => (
+                        <span className="shift-assign" key={a.memberId}>{memberName(a.memberId)}
+                          <button title="Remover da escala" onClick={() => setAssignments(
+                            assignments.filter((x) => !(x.eventId === ev.id && x.memberId === a.memberId)),
+                            "Trabalhador removido da escala.")}>×</button>
+                        </span>
+                      ))}
+                      {!assigned.some((a) => a.workerType === type) && <span className="muted small">ninguém escalado</span>}
+                    </div>
+                  ))}
+                  {shift && available.length > 0 && (
+                    <label style={{ marginTop: 10 }}>Adicionar trabalhador
+                      <select value="" onChange={(e) => {
+                        const m = workers.find((x) => x.id === e.target.value);
+                        if (m) setAssignments([...assignments, { eventId: ev.id, memberId: m.id, workerType: m.workerType }], "Trabalhador adicionado.");
+                      }}>
+                        <option value="">Selecione…</option>
+                        {available.map((m) => <option key={m.id} value={m.id}>{m.name} ({m.workerType === "entidade" ? "Entidade" : "Cambão"})</option>)}
+                      </select></label>
+                  )}
+                </div>
+              );
+            })}
+          </>
+        );
+      })()}
 
       {tab === "Inscrições" && (
         <table><thead><tr><th>Código</th><th>Evento</th><th>Nome</th><th>Valor</th><th>Status</th><th>Ações</th></tr></thead>
@@ -217,14 +315,35 @@ export default function Admin() {
               <label>E-mail<input value={memForm.email} onChange={(e) => setMemForm({ ...memForm, email: e.target.value })} /></label>
               <label>Grupo/turma<input value={memForm.group} onChange={(e) => setMemForm({ ...memForm, group: e.target.value })} /></label>
             </div>
+            <label>Tipo de trabalhador (escala de médiuns)</label>
+            <div className="worker-btns" style={{ marginBottom: 12 }}>
+              <button type="button" className={`chip narrow ${memForm.workerType === "entidade" ? "on-entidade" : ""}`}
+                onClick={() => setMemForm({ ...memForm, workerType: memForm.workerType === "entidade" ? null : "entidade" })}>Entidade</button>
+              <button type="button" className={`chip narrow ${memForm.workerType === "cambao" ? "on-cambao" : ""}`}
+                onClick={() => setMemForm({ ...memForm, workerType: memForm.workerType === "cambao" ? null : "cambao" })}>Cambão</button>
+              {!memForm.workerType && <span className="muted small">nenhum</span>}
+            </div>
             <label>{memForm.id ? "Nova senha (deixe vazio para manter)" : "Senha inicial"}<input type="text" value={memForm.password} onChange={(e) => setMemForm({ ...memForm, password: e.target.value })} /></label>
             <button className="btn" onClick={async () => {
               const d = await action("saveMember", memForm, "Membro salvo.");
-              if (d) setMemForm({ name: "", cpf: "", whatsapp: "", email: "", group: "", password: "" });
+              if (d) setMemForm({ name: "", cpf: "", whatsapp: "", email: "", group: "", password: "", workerType: null });
             }}>Salvar membro</button>
           </div>
-          {state.members.map((m) => (
+          <div className="row" style={{ justifyContent: "flex-start" }}>
+            {[["todos", "Todos"], ["entidade", "Entidades"], ["cambao", "Cambões"], ["nenhum", "Sem tipo"]].map(([v, label]) => (
+              <button key={v} className={`chip narrow ${memberFilter === v ? "on" : ""}`} onClick={() => setMemberFilter(v)}>{label}</button>
+            ))}
+          </div>
+          {state.members
+            .filter((m) => memberFilter === "todos" || (memberFilter === "nenhum" ? !m.workerType : m.workerType === memberFilter))
+            .map((m) => (
             <div className="card" key={m.id}><b>{m.name}</b> <span className="muted small">CPF {m.cpf}{m.group ? ` · ${m.group}` : ""}{m.active === false ? " · INATIVO" : ""}</span>
+              <div className="worker-btns" style={{ marginTop: 8 }}>
+                <button className={`chip narrow ${m.workerType === "entidade" ? "on-entidade" : ""}`}
+                  onClick={() => action("setWorkerType", { id: m.id, workerType: m.workerType === "entidade" ? null : "entidade" }, "Tipo de trabalhador atualizado.")}>Entidade</button>
+                <button className={`chip narrow ${m.workerType === "cambao" ? "on-cambao" : ""}`}
+                  onClick={() => action("setWorkerType", { id: m.id, workerType: m.workerType === "cambao" ? null : "cambao" }, "Tipo de trabalhador atualizado.")}>Cambão</button>
+              </div>
               <div className="row" style={{ marginTop: 8 }}>
                 <button className="btn ghost small narrow" onClick={() => setMemForm({ ...m, password: "" })}>Editar</button>
                 <button className="btn danger small narrow" onClick={() => confirm("Excluir este membro?") && action("deleteMember", { id: m.id }, "Membro excluído.")}>Excluir</button>

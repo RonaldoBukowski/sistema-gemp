@@ -1,6 +1,9 @@
 import { NextResponse } from "next/server";
 import { mutateState, checkAdmin, uid, hashPassword, onlyDigits, safeSettings, CATEGORIES, SECTORS } from "../../../../lib/store";
 import { validateGoogleCalendarUrl, syncGoogleCalendar } from "../../../../lib/googleCalendar";
+import { WORKER_TYPES, WORKER_LABEL, shiftEventsForMonth, generateRotation, shiftWhatsAppText, shiftCsvRows } from "../../../../lib/shifts";
+import { monthLabel, fmtDateTime } from "../../../../lib/format";
+import crypto from "crypto";
 export const dynamic = "force-dynamic";
 
 function fail(msg, status = 400) { throw Object.assign(new Error(msg), { status }); }
@@ -95,6 +98,7 @@ export async function POST(req) {
             name: String(data.name).trim().slice(0, 120), cpf,
             whatsapp: onlyDigits(data.whatsapp), email: String(data.email || "").trim(),
             group: String(data.group || "").slice(0, 60), active: data.active !== false,
+            workerType: WORKER_TYPES.includes(data.workerType) ? data.workerType : null,
           });
           if (data.password) member.passwordHash = hashPassword(data.password);
           const { passwordHash, ...safe } = member;
@@ -139,6 +143,118 @@ export async function POST(req) {
         case "deleteNotice": {
           s.notices = s.notices.filter((n) => n.id !== data.id);
           return { ok: true };
+        }
+
+        case "setWorkerType": {
+          const m = s.members.find((x) => x.id === data.id);
+          if (!m) fail("Membro não encontrado.", 404);
+          m.workerType = WORKER_TYPES.includes(data.workerType) ? data.workerType : null;
+          const { passwordHash, ...safe } = m;
+          return { member: safe };
+        }
+        case "generateShift": {
+          const month = String(data.month || "");
+          if (!/^\d{4}-\d{2}$/.test(month)) fail("Informe o mês da escala.");
+          const events = shiftEventsForMonth(s.events, month);
+          if (!events.length) fail(`Nenhum trabalho de Umbanda em ${monthLabel(month)}.`);
+          const workers = s.members.filter((m) => m.active !== false && WORKER_TYPES.includes(m.workerType));
+          if (!workers.length) fail("Marque trabalhadores como Entidade ou Cambão na aba Membros primeiro.");
+          let shift = s.shifts.find((x) => x.month === month);
+          if (shift?.status === "confirmada") fail("A escala deste mês já está confirmada. Ajuste manualmente ou exclua para gerar de novo.", 409);
+          const assignments = generateRotation(events, workers, {
+            entidade: Number(data.perEntidade) || 0, cambao: Number(data.perCambao) || 0,
+          });
+          if (!shift) {
+            shift = { id: uid("esc_"), month, createdAt: new Date().toISOString() };
+            s.shifts.push(shift);
+          }
+          Object.assign(shift, { status: "rascunho", assignments,
+            confirmedAt: null, notifiedAt: null, updatedAt: new Date().toISOString() });
+          return { shift };
+        }
+        case "saveShiftAssignments": {
+          const shift = s.shifts.find((x) => x.id === data.id || x.month === data.month);
+          if (!shift) fail("Escala não encontrada. Gere a sugestão primeiro.", 404);
+          const events = shiftEventsForMonth(s.events, shift.month);
+          const eventIds = new Set(events.map((e) => e.id));
+          const seen = new Set();
+          const next = [];
+          for (const a of Array.isArray(data.assignments) ? data.assignments : []) {
+            const member = s.members.find((m) => m.id === a.memberId);
+            if (!member || !eventIds.has(a.eventId)) continue;
+            const key = `${a.eventId}:${a.memberId}`;
+            if (seen.has(key)) continue;
+            seen.add(key);
+            next.push({ eventId: a.eventId, memberId: a.memberId,
+              workerType: WORKER_TYPES.includes(member.workerType) ? member.workerType
+                : (WORKER_TYPES.includes(a.workerType) ? a.workerType : "entidade") });
+          }
+          // remoção depois de avisar -> aviso de alteração para o membro
+          if (shift.status === "confirmada" && shift.notifiedAt) {
+            const removed = (shift.assignments || []).filter((a) => !seen.has(`${a.eventId}:${a.memberId}`));
+            for (const a of removed) {
+              const ev = s.events.find((e) => e.id === a.eventId);
+              s.memberNotices.push({ id: uid("avn_"), memberId: a.memberId, shiftId: shift.id,
+                kind: "alteracao", title: "Alteração na escala",
+                body: `Você saiu da escala do trabalho ${ev?.title || ""} de ${ev ? fmtDateTime(ev.startsAt) : ""}. Qualquer dúvida, fale com a coordenação.`,
+                dedupeKey: `remocao:${shift.id}:${a.eventId}:${a.memberId}:${Date.now()}`,
+                createdAt: new Date().toISOString(), readAt: null });
+            }
+          }
+          shift.assignments = next;
+          shift.updatedAt = new Date().toISOString();
+          return { shift };
+        }
+        case "confirmShift": {
+          const shift = s.shifts.find((x) => x.id === data.id || x.month === data.month);
+          if (!shift) fail("Escala não encontrada.", 404);
+          if (!shift.assignments?.length) fail("A escala está vazia.");
+          shift.status = "confirmada";
+          shift.confirmedAt = shift.confirmedAt || new Date().toISOString();
+          shift.updatedAt = new Date().toISOString();
+          return { shift };
+        }
+        case "deleteShift": {
+          s.shifts = s.shifts.filter((x) => x.id !== data.id && x.month !== data.month);
+          return { ok: true };
+        }
+        case "dispatchShiftNotices": {
+          const shift = s.shifts.find((x) => x.id === data.id || x.month === data.month);
+          if (!shift) fail("Escala não encontrada.", 404);
+          if (shift.status !== "confirmada") fail("Confirme a escala antes de disparar os avisos.");
+          const byMember = new Map();
+          for (const a of shift.assignments) {
+            if (!byMember.has(a.memberId)) byMember.set(a.memberId, []);
+            byMember.get(a.memberId).push(a);
+          }
+          let created = 0, skipped = 0;
+          for (const [memberId, list] of byMember) {
+            const member = s.members.find((m) => m.id === memberId);
+            if (!member) continue;
+            const evs = list.map((a) => s.events.find((e) => e.id === a.eventId))
+              .filter(Boolean).sort((x, y) => new Date(x.startsAt) - new Date(y.startsAt));
+            const signature = crypto.createHash("sha256")
+              .update(evs.map((e) => e.id).join(",")).digest("hex").slice(0, 16);
+            const dedupeKey = `escala:${shift.id}:${memberId}:${signature}`;
+            if (s.memberNotices.some((n) => n.dedupeKey === dedupeKey)) { skipped++; continue; }
+            const typeLabel = WORKER_LABEL[list[0].workerType] || "";
+            s.memberNotices.push({ id: uid("avn_"), memberId, shiftId: shift.id,
+              kind: "escala", title: `Sua escala de ${monthLabel(shift.month)}`,
+              body: `Você está escalado(a)${typeLabel ? ` como ${typeLabel}` : ""} nos trabalhos: ` +
+                evs.map((e) => `${e.title} (${fmtDateTime(e.startsAt)})`).join("; ") + ".",
+              dedupeKey, createdAt: new Date().toISOString(), readAt: null });
+            created++;
+          }
+          shift.notifiedAt = new Date().toISOString();
+          shift.updatedAt = new Date().toISOString();
+          return { shift, noticesCreated: created, noticesSkipped: skipped };
+        }
+        case "exportShift": {
+          const shift = s.shifts.find((x) => x.id === data.id || x.month === data.month);
+          if (!shift) fail("Escala não encontrada.", 404);
+          if (shift.status !== "confirmada") fail("Confirme a escala antes de exportar.");
+          if (data.format === "whatsapp") return { text: shiftWhatsAppText(shift, s.events, s.members) };
+          return { rows: shiftCsvRows(shift, s.events, s.members) };
         }
         default: fail("Ação desconhecida.");
       }

@@ -45,6 +45,39 @@ export default function Membro() {
     <>
       <div className="row"><h1 className="narrow">Olá, {data.member.name.split(" ")[0]} 🙏</h1>
         <button className="btn ghost small narrow" onClick={logout}>Sair</button></div>
+      {data.member.workerType && (
+        <p><span className="chip">{data.member.workerType === "entidade" ? "Entidade" : "Cambão"}</span>
+        <span className="muted small">tipo de trabalhador</span></p>
+      )}
+      {(data.memberNotices || []).length > 0 && (
+        <>
+          <h2>Meus avisos{data.unreadMemberNotices ? ` (${data.unreadMemberNotices} novo(s))` : ""}</h2>
+          {data.memberNotices.map((n) => (
+            <div className={`card ${n.readAt ? "" : "notice-unread"}`} key={n.id}>
+              <b>{n.title}</b>{!n.readAt && <span className="badge atual" style={{ marginLeft: 8 }}>novo</span>}
+              <p className="muted">{n.body}</p>
+              <p className="muted small">{fmtDateTime(n.createdAt)}</p>
+              {!n.readAt && <button className="btn ghost small" onClick={async () => {
+                await fetch("/api/member/notices", { method: "POST", headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ token: localStorage.getItem("gemp-member-token"), id: n.id }) });
+                loadMe(localStorage.getItem("gemp-member-token"));
+              }}>Marcar como lido</button>}
+            </div>
+          ))}
+        </>
+      )}
+      {(data.myShifts || []).length > 0 && (
+        <>
+          <h2>Minha escala de trabalhos</h2>
+          {data.myShifts.map((sh, i) => (
+            <div className="card" key={`${sh.shiftId}-${sh.event.id}-${i}`}>
+              <b>{sh.event.title}</b>
+              <span className="chip" style={{ marginLeft: 8 }}>{sh.workerType === "entidade" ? "Entidade" : "Cambão"}</span>
+              <br /><span className="muted small" style={{ textTransform: "capitalize" }}>{fmtDateTime(sh.event.startsAt)} · 📍 {sh.event.location}</span>
+            </div>
+          ))}
+        </>
+      )}
       {pending.length > 0 && <div className="error">Você tem {pending.length} cobrança(s) pendente(s), totalizando {fmtMoney(pending.reduce((a, c) => a + c.amount, 0))}.</div>}
       <h2>Minhas mensalidades e cobranças</h2>
       {data.charges.map((c) => (

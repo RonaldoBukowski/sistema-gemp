@@ -12,5 +12,7 @@ export async function GET(req) {
     charges: [...s.charges].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt)),
     registrations: [...s.registrations].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt)),
     notices: [...s.notices].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt)),
+    shifts: [...(s.shifts || [])].sort((a, b) => String(b.month).localeCompare(String(a.month))),
+    memberNotices: [...(s.memberNotices || [])].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt)),
   }, { headers: { "Cache-Control": "no-store" } });
 }

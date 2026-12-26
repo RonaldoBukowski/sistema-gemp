@@ -71,3 +71,18 @@ textarea.payload{font-family:monospace;font-size:12px;background:#f4f4f4;color:#
 img{max-width:100%}
 @media(max-width:640px){.hero{padding:16px 8px 16px}.hero-logo{width:min(90vw,440px)}.brand-icon{width:44px;height:44px;border-radius:10px}.install-btn{font-size:13px;padding:9px 12px}.footer-name{font-size:16px}.brand .brand-name{font-size:16px}.brand .brand-top{font-size:9px;letter-spacing:1.6px}.wrap{padding:12px}.bottomnav a{font-size:11px}}
 @media(min-width:641px){.hero{padding-top:28px}}
+.month-section{scroll-margin-top:84px;margin-top:22px}
+.month-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap;border-bottom:2px solid var(--line);padding-bottom:8px;margin-bottom:12px}
+.month-head h2{margin:0;font-size:24px}
+.month-head .count{color:var(--muted);font-size:13px}
+.badge.atual{background:rgba(0,200,83,.18);color:#5eeaa0}
+.badge.rascunho{background:rgba(255,213,77,.16);color:var(--warn)}
+.badge.confirmada-escala{background:rgba(46,204,113,.16);color:var(--ok)}
+.day-head{color:var(--green);font-weight:800;text-transform:capitalize;margin:16px 0 8px;font-size:14px}
+.month-shortcuts{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:10px 0}
+.worker-btns{display:flex;gap:8px;flex-wrap:wrap}
+button.chip.on-entidade{background:var(--yellow);color:#06142e;border-color:var(--yellow);font-weight:800}
+button.chip.on-cambao{background:var(--green);color:#06142e;border-color:var(--green);font-weight:800}
+.shift-assign{display:inline-flex;align-items:center;gap:6px;background:var(--bg2);border:1px solid var(--line);border-radius:999px;padding:4px 6px 4px 12px;margin:3px 4px 3px 0;font-size:13px}
+.shift-assign button{background:transparent;border:none;color:var(--bad);cursor:pointer;font-size:15px;line-height:1;padding:2px 6px}
+.notice-unread{border-color:var(--yellow)}

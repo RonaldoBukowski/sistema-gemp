@@ -1,6 +1,6 @@
 import { readState, publicEvent } from "../lib/store";
 import { maybeSyncGoogleCalendar } from "../lib/googleCalendar";
-import { fmtDateTime, fmtMoney } from "../lib/format";
+import { fmtDateTime, fmtMoney, groupEventsByMonth } from "../lib/format";
 export const dynamic = "force-dynamic";
 export default async function Home() {
   await maybeSyncGoogleCalendar();
@@ -24,8 +24,15 @@ export default async function Home() {
         </div>
       </section>
       <h2>Próximos eventos</h2>
-      <div className="grid">
-        {upcoming.map((ev) => (
+      {groupEventsByMonth(upcoming).map((g) => (
+        <section key={g.key} className="month-section">
+          <div className="month-head">
+            <h2 style={{ fontSize: 20 }}>{g.label}</h2>
+            {g.isCurrent && <span className="badge atual">Mês atual</span>}
+            <span className="count">{g.events.length} {g.events.length === 1 ? "evento" : "eventos"}</span>
+          </div>
+          <div className="grid">
+            {g.events.map((ev) => (
           <div className="card" key={ev.id}>
             <span className="chip">{ev.category}</span>
             <h3 style={{ margin: "8px 0 4px" }}>{ev.title}</h3>
@@ -33,9 +40,11 @@ export default async function Home() {
             {(ev.price > 0 || ev.spotsLeft !== null) && <p>{ev.price > 0 ? fmtMoney(ev.price) : ""}{ev.price > 0 && ev.spotsLeft !== null ? " · " : ""}{ev.spotsLeft !== null ? `${ev.spotsLeft} vagas` : ""}</p>}
             <a className="btn small" href={`/eventos/${ev.id}`}>Ver</a>
           </div>
-        ))}
-        {!upcoming.length && <p className="muted">Nenhum evento próximo no momento.</p>}
-      </div>
+            ))}
+          </div>
+        </section>
+      ))}
+      {!upcoming.length && <p className="muted">Nenhum evento próximo no momento.</p>}
       <h2>Avisos recentes</h2>
       {notices.map((n) => (
         <div className="card" key={n.id}>
