@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { mutateState, checkAdmin, uid, hashPassword, onlyDigits, CATEGORIES, SECTORS } from "../../../../lib/store";
+import { mutateState, checkAdmin, uid, hashPassword, onlyDigits, safeSettings, CATEGORIES, SECTORS } from "../../../../lib/store";
+import { validateGoogleCalendarUrl, syncGoogleCalendar } from "../../../../lib/googleCalendar";
 export const dynamic = "force-dynamic";
 
 function fail(msg, status = 400) { throw Object.assign(new Error(msg), { status }); }
@@ -8,6 +9,11 @@ export async function POST(req) {
   if (!checkAdmin(req)) return NextResponse.json({ error: "Não autorizado." }, { status: 401 });
   const body = await req.json().catch(() => ({}));
   const { action, data = {} } = body;
+  if (action === "syncGoogleCalendar") {
+    const result = await syncGoogleCalendar();
+    if (!result.ok) return NextResponse.json({ error: result.error }, { status: 502 });
+    return NextResponse.json({ ok: true, sync: result });
+  }
   try {
     const result = await mutateState((s) => {
       switch (action) {
@@ -17,7 +23,28 @@ export async function POST(req) {
             pixName: String(data.pixName || "").trim().slice(0, 60),
             pixCity: String(data.pixCity || "").trim().slice(0, 40),
             houseName: String(data.houseName || s.settings.houseName).trim().slice(0, 80) };
-          return { settings: s.settings };
+          return { settings: safeSettings(s.settings) };
+        }
+        case "saveGoogleCalendar": {
+          const category = CATEGORIES.includes(data.category) ? data.category : "Trabalhos/Umbanda";
+          if (data.url) {
+            const url = validateGoogleCalendarUrl(data.url);
+            if (!url) fail("Link inválido: cole o endereço secreto iCal do Google Agenda (https://calendar.google.com/calendar/ical/…).");
+            s.settings.googleCalendarUrl = url;
+            // força a próxima carga de eventos a sincronizar já
+            s.settings.googleSync = { ...(s.settings.googleSync || {}), lastAttemptAt: null };
+          }
+          s.settings.googleCalendarCategory = category;
+          return { settings: safeSettings(s.settings) };
+        }
+        case "removeGoogleCalendar": {
+          s.settings.googleCalendarUrl = "";
+          s.settings.googleSync = { lastSyncAt: null, lastAttemptAt: null, lastError: null, count: 0 };
+          const registered = new Set(s.registrations.map((r) => r.eventId));
+          s.events = s.events
+            .filter((e) => e.source !== "google" || registered.has(e.id))
+            .map((e) => (e.source === "google" ? { ...e, active: false } : e));
+          return { settings: safeSettings(s.settings) };
         }
         case "saveEvent": {
           if (!data.title || !data.startsAt) fail("Informe título e data/hora do evento.");
@@ -34,7 +61,11 @@ export async function POST(req) {
             active: data.active !== false,
           };
           const i = s.events.findIndex((e) => e.id === ev.id);
-          if (i >= 0) s.events[i] = ev; else s.events.push(ev);
+          if (i >= 0) {
+            // evento sincronizado editado no painel continua sincronizado
+            if (s.events[i].source === "google") { ev.source = "google"; ev.googleUid = s.events[i].googleUid; }
+            s.events[i] = ev;
+          } else s.events.push(ev);
           return { event: ev };
         }
         case "deleteEvent": {

@@ -17,12 +17,15 @@ export default function Admin() {
   const [chargeForm, setChargeForm] = useState({ description: "Mensalidade", amount: "", dueDate: "", memberId: "", allMembers: false });
   const [noticeForm, setNoticeForm] = useState({ sector: "Secretaria", title: "", body: "" });
   const [settingsForm, setSettingsForm] = useState(null);
+  const [googleForm, setGoogleForm] = useState({ url: "", category: "Trabalhos/Umbanda" });
+  const [syncing, setSyncing] = useState(false);
 
   async function load(pw) {
     const res = await fetch("/api/admin/state", { headers: { "x-admin-password": pw } });
     if (!res.ok) return false;
     const d = await res.json();
     setState(d); setSettingsForm(d.settings); setAuthed(true);
+    setGoogleForm((f) => ({ ...f, category: d.settings.googleCalendarCategory || "Trabalhos/Umbanda" }));
     return true;
   }
   useEffect(() => {
@@ -151,7 +154,7 @@ export default function Admin() {
           </div>
           {state.events.map((ev) => (
             <div className="card" key={ev.id}>
-              <b>{ev.title}</b> <span className="chip">{ev.category}</span>
+              <b>{ev.title}</b> <span className="chip">{ev.category}</span>{ev.source === "google" && <span className="chip">Google Agenda</span>}
               <span className="muted small" style={{ textTransform: "capitalize" }}>{fmtDateTime(ev.startsAt)} · {ev.price > 0 ? fmtMoney(ev.price) : "Gratuito"}{ev.capacity > 0 ? ` · ${ev.capacity} vagas` : ""}{ev.active === false ? " · INATIVO" : ""}</span>
               <div className="row" style={{ marginTop: 8 }}>
                 <a className="btn ghost small narrow" href={`/eventos/${ev.id}`} target="_blank" rel="noreferrer">Link do evento</a>
@@ -262,6 +265,42 @@ export default function Admin() {
       )}
 
       {tab === "Configurações" && settingsForm && (
+        <>
+        <div className="card">
+          <h3>Agenda do Google (sincronização automática)</h3>
+          <p className="muted small">Cole o <b>endereço secreto em formato iCal</b> da agenda de trabalhos (Google Agenda → Configurações da agenda → Integrar agenda → Endereço secreto). O sistema atualiza os eventos sozinho a cada poucos minutos; a agenda continua privada e o link nunca é exibido.</p>
+          {state.settings.googleCalendarConfigured
+            ? <p className="small">✅ Agenda conectada{state.settings.googleCalendarSource === "env"
+                ? " (configurada no servidor). Cole um link abaixo para usar outro."
+                : ` (link terminado em ${state.settings.googleCalendarHint}). Cole um novo link abaixo para trocar.`}</p>
+            : <p className="small">Nenhuma agenda conectada ainda.</p>}
+          <label>Agenda do Google (link secreto)<input type="password" autoComplete="off" value={googleForm.url}
+            onChange={(e) => setGoogleForm({ ...googleForm, url: e.target.value })}
+            placeholder="https://calendar.google.com/calendar/ical/…/basic.ics" /></label>
+          <label>Categoria dos eventos sincronizados
+            <select value={googleForm.category} onChange={(e) => setGoogleForm({ ...googleForm, category: e.target.value })}>
+              {CATS.map((c) => <option key={c}>{c}</option>)}
+            </select></label>
+          <div className="row">
+            <button className="btn narrow" onClick={async () => {
+              const d = await action("saveGoogleCalendar", googleForm, "Agenda do Google salva. Sincronizando…");
+              if (d) { setGoogleForm({ ...googleForm, url: "" }); setSyncing(true);
+                await action("syncGoogleCalendar", {}, "Agenda sincronizada."); setSyncing(false); }
+            }}>Salvar agenda</button>
+            {state.settings.googleCalendarConfigured && <>
+              <button className="btn ghost narrow" disabled={syncing} onClick={async () => {
+                setSyncing(true); await action("syncGoogleCalendar", {}, "Agenda sincronizada."); setSyncing(false);
+              }}>{syncing ? "Sincronizando…" : "Sincronizar agora"}</button>
+              <button className="btn danger narrow" onClick={() => confirm("Desconectar a agenda do Google? Os eventos sincronizados serão removidos.") && action("removeGoogleCalendar", {}, "Agenda desconectada.")}>Remover</button>
+            </>}
+          </div>
+          {state.settings.googleSync?.lastSyncAt && (
+            <p className="muted small">Última sincronização: {fmtDateTime(state.settings.googleSync.lastSyncAt)} · {state.settings.googleSync.count} eventos da agenda.</p>
+          )}
+          {state.settings.googleSync?.lastError && (
+            <p className="error">Erro na última sincronização: {state.settings.googleSync.lastError}</p>
+          )}
+        </div>
         <div className="card">
           <h3>Recebimento via Pix</h3>
           <p className="muted small">A chave Pix é usada para gerar o QR Code e o copia-e-cola nos links de pagamento de eventos e mensalidades. A baixa é manual, após conferir o comprovante.</p>
@@ -270,6 +309,7 @@ export default function Admin() {
           <label>Cidade<input value={settingsForm.pixCity} onChange={(e) => setSettingsForm({ ...settingsForm, pixCity: e.target.value })} /></label>
           <button className="btn" onClick={() => action("saveSettings", settingsForm, "Configurações salvas.")}>Salvar configurações</button>
         </div>
+        </>
       )}
     </>
   );

@@ -1,7 +1,9 @@
 import { readState, publicEvent } from "../lib/store";
+import { maybeSyncGoogleCalendar } from "../lib/googleCalendar";
 import { fmtDateTime, fmtMoney } from "../lib/format";
 export const dynamic = "force-dynamic";
 export default async function Home() {
+  await maybeSyncGoogleCalendar();
   const s = await readState();
   const upcoming = s.events.filter((e) => e.active !== false && new Date(e.startsAt) >= new Date(Date.now() - 86400000))
     .sort((a, b) => new Date(a.startsAt) - new Date(b.startsAt)).slice(0, 6)
