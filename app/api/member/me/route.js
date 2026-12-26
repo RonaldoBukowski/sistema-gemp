@@ -3,9 +3,9 @@ import { readState, verifyMemberToken, safeMember } from "../../../../lib/store"
 export const dynamic = "force-dynamic";
 export async function POST(req) {
   const body = await req.json().catch(() => ({}));
-  const memberId = verifyMemberToken(body.token);
-  if (!memberId) return NextResponse.json({ error: "Sessão expirada. Entre novamente." }, { status: 401 });
   const s = await readState();
+  const memberId = verifyMemberToken(body.token, s);
+  if (!memberId) return NextResponse.json({ error: "Sessão expirada. Entre novamente." }, { status: 401 });
   const member = s.members.find((m) => m.id === memberId);
   if (!member) return NextResponse.json({ error: "Membro não encontrado." }, { status: 404 });
   const registrations = s.registrations.filter((r) => r.memberId === memberId)

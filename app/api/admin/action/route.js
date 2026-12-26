@@ -6,7 +6,7 @@ export const dynamic = "force-dynamic";
 function fail(msg, status = 400) { throw Object.assign(new Error(msg), { status }); }
 
 export async function POST(req) {
-  if (!checkAdmin(req)) return NextResponse.json({ error: "Não autorizado." }, { status: 401 });
+  if (!(await checkAdmin(req))) return NextResponse.json({ error: "Não autorizado." }, { status: 401 });
   const body = await req.json().catch(() => ({}));
   const { action, data = {} } = body;
   if (action === "syncGoogleCalendar") {

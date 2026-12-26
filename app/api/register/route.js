@@ -9,9 +9,9 @@ export async function POST(req) {
   const paymentMethod = body.paymentMethod === "local" ? "local" : "pix";
   if (!body.eventId || name.length < 3 || whatsapp.length < 10)
     return NextResponse.json({ error: "Informe nome e WhatsApp válidos." }, { status: 400 });
-  const memberId = verifyMemberToken(body.memberToken);
   try {
     const reg = await mutateState((s) => {
+      const memberId = verifyMemberToken(body.memberToken, s);
       const ev = s.events.find((e) => e.id === body.eventId && e.active !== false);
       if (!ev) throw Object.assign(new Error("Evento não encontrado."), { status: 404 });
       const taken = s.registrations.filter((r) => r.eventId === ev.id && r.status !== "cancelada").length;

@@ -19,6 +19,8 @@ export default function Admin() {
   const [settingsForm, setSettingsForm] = useState(null);
   const [googleForm, setGoogleForm] = useState({ url: "", category: "Trabalhos/Umbanda" });
   const [syncing, setSyncing] = useState(false);
+  const [needsSetup, setNeedsSetup] = useState(false);
+  const [setupForm, setSetupForm] = useState({ password: "", confirm: "" });
 
   async function load(pw) {
     const res = await fetch("/api/admin/state", { headers: { "x-admin-password": pw } });
@@ -31,7 +33,20 @@ export default function Admin() {
   useEffect(() => {
     const saved = sessionStorage.getItem("gemp-admin-password");
     if (saved) { setPassword(saved); load(saved); }
+    fetch("/api/admin/login").then((r) => r.json()).then((d) => setNeedsSetup(Boolean(d.needsSetup))).catch(() => {});
   }, []);
+  async function setup(e) {
+    e.preventDefault(); setError("");
+    if (setupForm.password.length < 8) { setError("A senha precisa ter pelo menos 8 caracteres."); return; }
+    if (setupForm.password !== setupForm.confirm) { setError("A confirmação não confere com a senha."); return; }
+    const res = await fetch("/api/admin/setup", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(setupForm) });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) { setError(d.error || "Erro ao definir a senha."); return; }
+    setNeedsSetup(false); setPassword(setupForm.password);
+    sessionStorage.setItem("gemp-admin-password", setupForm.password);
+    setSetupForm({ password: "", confirm: "" });
+    load(setupForm.password);
+  }
   async function login(e) {
     e.preventDefault(); setError("");
     const res = await fetch("/api/admin/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ password }) });
@@ -82,10 +97,20 @@ export default function Admin() {
       <h1>Painel administrativo</h1>
       <div className="card" style={{ maxWidth: 420 }}>
         {error && <div className="error">{error}</div>}
-        <form onSubmit={login}>
-          <label>Senha do admin<input type="password" required value={password} onChange={(e) => setPassword(e.target.value)} /></label>
-          <button className="btn">Entrar</button>
-        </form>
+        {needsSetup ? (
+          <form onSubmit={setup}>
+            <h2>Definir senha do Admin</h2>
+            <p className="muted small">Primeiro acesso: crie a senha do painel (mínimo 8 caracteres). Ela fica guardada de forma protegida e será pedida nos próximos acessos.</p>
+            <label>Nova senha<input type="password" required minLength={8} autoComplete="new-password" value={setupForm.password} onChange={(e) => setSetupForm({ ...setupForm, password: e.target.value })} /></label>
+            <label>Confirmar senha<input type="password" required minLength={8} autoComplete="new-password" value={setupForm.confirm} onChange={(e) => setSetupForm({ ...setupForm, confirm: e.target.value })} /></label>
+            <button className="btn">Definir senha e entrar</button>
+          </form>
+        ) : (
+          <form onSubmit={login}>
+            <label>Senha do admin<input type="password" required value={password} onChange={(e) => setPassword(e.target.value)} /></label>
+            <button className="btn">Entrar</button>
+          </form>
+        )}
       </div>
     </>
   );

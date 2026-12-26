@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { readState, checkAdmin, safeMember, safeSettings, blobConfigured } from "../../../../lib/store";
 export const dynamic = "force-dynamic";
 export async function GET(req) {
-  if (!checkAdmin(req)) return NextResponse.json({ error: "Não autorizado." }, { status: 401 });
+  if (!(await checkAdmin(req))) return NextResponse.json({ error: "Não autorizado." }, { status: 401 });
   const s = await readState();
   return NextResponse.json({
     blobConfigured: blobConfigured(),

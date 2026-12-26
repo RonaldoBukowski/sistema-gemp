@@ -8,5 +8,5 @@ export async function POST(req) {
   const member = s.members.find((m) => onlyDigits(m.cpf) === cpf && m.active !== false);
   if (!member || !verifyPassword(body.password || "", member.passwordHash))
     return NextResponse.json({ error: "CPF ou senha incorretos." }, { status: 401 });
-  return NextResponse.json({ ok: true, token: memberToken(member.id), member: safeMember(member) });
+  return NextResponse.json({ ok: true, token: memberToken(member.id, s), member: safeMember(member) });
 }
