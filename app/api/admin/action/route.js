@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { mutateState, checkAdmin, uid, hashPassword, onlyDigits, safeSettings, CATEGORIES, SECTORS } from "../../../../lib/store";
 import { validateGoogleCalendarUrl, syncGoogleCalendar } from "../../../../lib/googleCalendar";
 import { WORKER_TYPES, WORKER_LABEL, shiftEventsForMonth, generateRotation, shiftWhatsAppText, shiftCsvRows } from "../../../../lib/shifts";
-import { monthLabel, fmtDateTime } from "../../../../lib/format";
+import { monthLabel, fmtDateTime, normalizeRecessDates, isRecessEvent, duplicateHiddenIds } from "../../../../lib/format";
 import crypto from "crypto";
 export const dynamic = "force-dynamic";
 
@@ -26,6 +26,13 @@ export async function POST(req) {
             pixName: String(data.pixName || "").trim().slice(0, 60),
             pixCity: String(data.pixCity || "").trim().slice(0, 40),
             houseName: String(data.houseName || s.settings.houseName).trim().slice(0, 80) };
+          return { settings: safeSettings(s.settings) };
+        }
+        case "saveRecessDates": {
+          if (!Array.isArray(data.dates)) fail("Informe a lista de datas de recesso.");
+          const dates = normalizeRecessDates(data.dates);
+          if (dates.length !== new Set(data.dates).size) fail("Data de recesso inválida.");
+          s.settings.recessDates = dates;
           return { settings: safeSettings(s.settings) };
         }
         case "saveGoogleCalendar": {
@@ -66,7 +73,11 @@ export async function POST(req) {
           const i = s.events.findIndex((e) => e.id === ev.id);
           if (i >= 0) {
             // evento sincronizado editado no painel continua sincronizado
-            if (s.events[i].source === "google") { ev.source = "google"; ev.googleUid = s.events[i].googleUid; }
+            if (s.events[i].source === "google") { ev.source = "google"; ev.googleUid = s.events[i].googleUid;
+              // categoria definida no painel é ajuste manual: a
+              // sincronização seguinte não sobrescreve
+              ev.categoryManual = true; }
+            else if (s.events[i].source) ev.source = s.events[i].source;
             s.events[i] = ev;
           } else s.events.push(ev);
           return { event: ev };
@@ -155,7 +166,7 @@ export async function POST(req) {
         case "generateShift": {
           const month = String(data.month || "");
           if (!/^\d{4}-\d{2}$/.test(month)) fail("Informe o mês da escala.");
-          const events = shiftEventsForMonth(s.events, month);
+          const events = shiftEventsForMonth(s.events, month, s.settings.recessDates);
           if (!events.length) fail(`Nenhum trabalho de Umbanda em ${monthLabel(month)}.`);
           const workers = s.members.filter((m) => m.active !== false && WORKER_TYPES.includes(m.workerType));
           if (!workers.length) fail("Marque trabalhadores como Entidade ou Cambão na aba Membros primeiro.");
@@ -175,7 +186,7 @@ export async function POST(req) {
         case "saveShiftAssignments": {
           const shift = s.shifts.find((x) => x.id === data.id || x.month === data.month);
           if (!shift) fail("Escala não encontrada. Gere a sugestão primeiro.", 404);
-          const events = shiftEventsForMonth(s.events, shift.month);
+          const events = shiftEventsForMonth(s.events, shift.month, s.settings.recessDates);
           const eventIds = new Set(events.map((e) => e.id));
           const seen = new Set();
           const next = [];
@@ -222,8 +233,11 @@ export async function POST(req) {
           const shift = s.shifts.find((x) => x.id === data.id || x.month === data.month);
           if (!shift) fail("Escala não encontrada.", 404);
           if (shift.status !== "confirmada") fail("Confirme a escala antes de disparar os avisos.");
+          const hiddenDup = duplicateHiddenIds(s.events);
           const byMember = new Map();
           for (const a of shift.assignments) {
+            const evA = s.events.find((e) => e.id === a.eventId);
+            if (!evA || isRecessEvent(evA, s.settings.recessDates) || hiddenDup.has(evA.id)) continue;
             if (!byMember.has(a.memberId)) byMember.set(a.memberId, []);
             byMember.get(a.memberId).push(a);
           }
@@ -253,8 +267,8 @@ export async function POST(req) {
           const shift = s.shifts.find((x) => x.id === data.id || x.month === data.month);
           if (!shift) fail("Escala não encontrada.", 404);
           if (shift.status !== "confirmada") fail("Confirme a escala antes de exportar.");
-          if (data.format === "whatsapp") return { text: shiftWhatsAppText(shift, s.events, s.members) };
-          return { rows: shiftCsvRows(shift, s.events, s.members) };
+          if (data.format === "whatsapp") return { text: shiftWhatsAppText(shift, s.events, s.members, s.settings.recessDates) };
+          return { rows: shiftCsvRows(shift, s.events, s.members, s.settings.recessDates) };
         }
         default: fail("Ação desconhecida.");
       }

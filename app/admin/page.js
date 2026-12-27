@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
-import { fmtDateTime, fmtMoney, fmtDate, toLocalInputValue, groupEventsByMonth, monthKeyOf, monthLabel, currentMonthKey } from "../../lib/format";
+import { fmtDateTime, fmtMoney, fmtDate, toLocalInputValue, groupEventsByMonth, monthKeyOf, monthLabel, currentMonthKey, isRecessEvent, duplicateHiddenIds } from "../../lib/format";
 import { shiftEventsForMonth } from "../../lib/shifts";
 const CATS = ["Trabalhos/Umbanda", "Junta Médica", "Eventos", "Reuniões", "Cursos/Escola"];
 const SECTORS = ["Secretaria", "Tesouraria", "Coordenação"];
@@ -23,6 +23,7 @@ export default function Admin() {
   const [settingsForm, setSettingsForm] = useState(null);
   const [googleForm, setGoogleForm] = useState({ url: "", category: "Trabalhos/Umbanda" });
   const [syncing, setSyncing] = useState(false);
+  const [recessInput, setRecessInput] = useState("");
   const [needsSetup, setNeedsSetup] = useState(false);
   const [setupForm, setSetupForm] = useState({ password: "", confirm: "" });
 
@@ -186,17 +187,23 @@ export default function Admin() {
               <div className="month-head"><h2 style={{ fontSize: 20 }}>{g.label}</h2>
                 {g.isCurrent && <span className="badge atual">Mês atual</span>}
                 <span className="count">{g.events.length} {g.events.length === 1 ? "evento" : "eventos"}</span></div>
-              {g.events.map((ev) => (
+              {g.events.map((ev) => {
+                const recess = isRecessEvent(ev, state.settings.recessDates);
+                const dupHidden = duplicateHiddenIds(state.events).has(ev.id);
+                return (
             <div className="card" key={ev.id}>
               <b>{ev.title}</b> <span className="chip">{ev.category}</span>{ev.source === "google" && <span className="chip">Google Agenda</span>}
+              {recess && <span className="badge recesso">Recesso</span>}
+              {dupHidden && <span className="badge duplicata">Duplicata oculta</span>}
               <span className="muted small" style={{ textTransform: "capitalize" }}>{fmtDateTime(ev.startsAt)} · {ev.price > 0 ? fmtMoney(ev.price) : "Gratuito"}{ev.capacity > 0 ? ` · ${ev.capacity} vagas` : ""}{ev.active === false ? " · INATIVO" : ""}</span>
               <div className="row" style={{ marginTop: 8 }}>
-                <a className="btn ghost small narrow" href={`/eventos/${ev.id}`} target="_blank" rel="noreferrer">Link do evento</a>
+                {!recess && !dupHidden && ev.active !== false && <a className="btn ghost small narrow" href={`/eventos/${ev.id}`} target="_blank" rel="noreferrer">Link do evento</a>}
                 <button className="btn ghost small narrow" onClick={() => setEvForm({ ...ev, startsAt: toLocalInputValue(ev.startsAt), endsAt: toLocalInputValue(ev.endsAt) })}>Editar</button>
                 <button className="btn danger small narrow" onClick={() => confirm("Excluir este evento?") && action("deleteEvent", { id: ev.id }, "Evento excluído.")}>Excluir</button>
               </div>
             </div>
-              ))}
+                );
+              })}
             </section>
           ))}
         </>
@@ -205,7 +212,7 @@ export default function Admin() {
 
       {tab === "Escalas" && (() => {
         const shift = (state.shifts || []).find((x) => x.month === shiftMonth);
-        const evs = shiftEventsForMonth(state.events, shiftMonth);
+        const evs = shiftEventsForMonth(state.events, shiftMonth, state.settings.recessDates);
         const workers = state.members.filter((m) => m.active !== false && m.workerType);
         const entidades = workers.filter((m) => m.workerType === "entidade");
         const camboes = workers.filter((m) => m.workerType === "cambao");
@@ -444,6 +451,31 @@ export default function Admin() {
           {state.settings.googleSync?.lastError && (
             <p className="error">Erro na última sincronização: {state.settings.googleSync.lastError}</p>
           )}
+        </div>
+        <div className="card">
+          <h3>Datas de recesso</h3>
+          <p className="muted small">Nos dias de recesso, os eventos (inclusive os sincronizados do Google Agenda) somem da agenda pública e da geração de escalas, sem apagar nada: continuam visíveis aqui no Admin marcados como “Recesso”. A agenda do Google não é alterada.</p>
+          {(state.settings.recessDates || []).length ? (
+            <div className="row" style={{ justifyContent: "flex-start" }}>
+              {(state.settings.recessDates || []).map((d) => (
+                <span className="shift-assign" key={d} style={{ textTransform: "capitalize" }}>
+                  {fmtDate(`${d}T12:00:00-03:00`)}
+                  <button title="Remover data de recesso" onClick={() => action("saveRecessDates",
+                    { dates: (state.settings.recessDates || []).filter((x) => x !== d) },
+                    "Data de recesso removida.")}>×</button>
+                </span>
+              ))}
+            </div>
+          ) : <p className="muted small">Nenhuma data de recesso cadastrada.</p>}
+          <div className="row">
+            <label>Nova data de recesso<input type="date" value={recessInput} onChange={(e) => setRecessInput(e.target.value)} /></label>
+            <button className="btn narrow" disabled={!recessInput} onClick={async () => {
+              const d = await action("saveRecessDates",
+                { dates: [...(state.settings.recessDates || []), recessInput] },
+                "Data de recesso adicionada.");
+              if (d) setRecessInput("");
+            }}>Adicionar recesso</button>
+          </div>
         </div>
         <div className="card">
           <h3>Recebimento via Pix</h3>

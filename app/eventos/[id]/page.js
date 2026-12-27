@@ -1,12 +1,12 @@
 import { notFound } from "next/navigation";
 import { readState, publicEvent } from "../../../lib/store";
-import { fmtDateTime, fmtMoney } from "../../../lib/format";
+import { fmtDateTime, fmtMoney, isPublicEvent } from "../../../lib/format";
 import RegisterForm from "../../../components/RegisterForm";
 export const dynamic = "force-dynamic";
 export default async function EventoDetalhe({ params }) {
   const { id } = await params;
   const s = await readState();
-  const found = s.events.find((e) => e.id === id && e.active !== false);
+  const found = s.events.find((e) => e.id === id && isPublicEvent(e, s.events, s.settings.recessDates));
   if (!found) notFound();
   const ev = publicEvent(found, s.registrations);
   return (

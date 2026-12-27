@@ -58,6 +58,14 @@ Sem `BLOB_READ_WRITE_TOKEN`, o estado fica em memória com a agenda inicial
 (Junta Médica quartas 19h e sábados 14h, Trabalho de sábado 19h, próximas
 4 semanas).
 
+Datas de recesso (Admin → Configurações, padrão 30/12/2026 e
+02/01/2027) escondem os eventos do dia da agenda pública e das
+escalas sem apagar dados nem alterar a agenda do Google; no Admin
+eles aparecem marcados como "Recesso". Eventos do Google com
+"JUNTA MÉDICA" no título entram na categoria Junta Médica, e
+duplicatas da agenda inicial são ocultadas do público quando o
+Google cobre o mesmo tipo no mesmo dia ("Duplicata oculta" no Admin).
+
 ## Rotas principais
 
 - `/` — home com próximos eventos e avisos

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { readState, verifyMemberToken, safeMember } from "../../../../lib/store";
+import { isRecessEvent, duplicateHiddenIds } from "../../../../lib/format";
 export const dynamic = "force-dynamic";
 export async function POST(req) {
   const body = await req.json().catch(() => ({}));
@@ -21,6 +22,7 @@ export async function POST(req) {
       .filter((a) => a.memberId === memberId)
       .map((a) => {
         const ev = s.events.find((e) => e.id === a.eventId);
+        if (ev && (isRecessEvent(ev, s.settings.recessDates) || duplicateHiddenIds(s.events).has(ev.id))) return null;
         return ev ? { shiftId: sh.id, month: sh.month, workerType: a.workerType,
           event: { id: ev.id, title: ev.title, startsAt: ev.startsAt, endsAt: ev.endsAt || null, location: ev.location } } : null;
       }).filter(Boolean))

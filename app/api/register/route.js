@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { mutateState, uid, confirmationCode, onlyDigits, verifyMemberToken } from "../../../lib/store";
+import { isPublicEvent } from "../../../lib/format";
 export const dynamic = "force-dynamic";
 export async function POST(req) {
   const body = await req.json().catch(() => ({}));
@@ -12,7 +13,7 @@ export async function POST(req) {
   try {
     const reg = await mutateState((s) => {
       const memberId = verifyMemberToken(body.memberToken, s);
-      const ev = s.events.find((e) => e.id === body.eventId && e.active !== false);
+      const ev = s.events.find((e) => e.id === body.eventId && isPublicEvent(e, s.events, s.settings.recessDates));
       if (!ev) throw Object.assign(new Error("Evento não encontrado."), { status: 404 });
       const taken = s.registrations.filter((r) => r.eventId === ev.id && r.status !== "cancelada").length;
       if (ev.capacity > 0 && taken >= ev.capacity)

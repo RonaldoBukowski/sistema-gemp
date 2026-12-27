@@ -86,3 +86,5 @@ button.chip.on-cambao{background:var(--green);color:#06142e;border-color:var(--g
 .shift-assign{display:inline-flex;align-items:center;gap:6px;background:var(--bg2);border:1px solid var(--line);border-radius:999px;padding:4px 6px 4px 12px;margin:3px 4px 3px 0;font-size:13px}
 .shift-assign button{background:transparent;border:none;color:var(--bad);cursor:pointer;font-size:15px;line-height:1;padding:2px 6px}
 .notice-unread{border-color:var(--yellow)}
+.badge.recesso{background:rgba(255,122,107,.18);color:#ff9d8f;margin-left:6px}
+.badge.duplicata{background:rgba(255,213,77,.16);color:var(--warn);margin-left:6px}
