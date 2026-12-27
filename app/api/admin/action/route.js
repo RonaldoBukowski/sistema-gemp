@@ -4,6 +4,7 @@ import { validateGoogleCalendarUrl, syncGoogleCalendar } from "../../../../lib/g
 import { WORKER_TYPES, WORKER_LABEL, shiftEventsForMonth, generateRotation, shiftWhatsAppText, shiftCsvRows } from "../../../../lib/shifts";
 import { monthLabel, fmtDateTime, normalizeRecessDates, isRecessEvent, duplicateHiddenIds } from "../../../../lib/format";
 import { CONTRIBUTION_TYPES, contributionTypeOf, monthlyAmountFor, isValidMonthKey, adminCharge } from "../../../../lib/contributions";
+import { parseImportMembers, analyzeImport } from "../../../../lib/importMembers";
 import crypto from "crypto";
 export const dynamic = "force-dynamic";
 
@@ -129,6 +130,36 @@ export async function POST(req) {
           if (data.password) member.passwordHash = hashPassword(data.password);
           const { passwordHash, ...safe } = member;
           return { member: safe };
+        }
+        case "previewImportMembers": {
+          let incoming;
+          try { incoming = parseImportMembers(data.file); }
+          catch (e) { fail(e.message); }
+          const a = analyzeImport(s.members, incoming);
+          return { preview: { total: a.total, novos: a.novos, existentes: a.existentes,
+            semCpf: a.semCpf, novosSemCpf: a.novosSemCpf,
+            pagantes: a.pagantes, naoPagantes: a.naoPagantes,
+            existentesNomes: a.rows.filter((r) => r.existing).map((r) => r.inc.nome).slice(0, 20) } };
+        }
+        case "importMembers": {
+          let incoming;
+          try { incoming = parseImportMembers(data.file); }
+          catch (e) { fail(e.message); }
+          const a = analyzeImport(s.members, incoming);
+          let imported = 0;
+          for (const { inc, existing } of a.rows) {
+            if (existing) continue;
+            // importado sem senha: login só depois que o Admin completar
+            // CPF (se faltar) e definir a senha na edição do membro
+            s.members.push({ id: uid("mem_"), createdAt: new Date().toISOString(),
+              name: inc.nome, cpf: inc.cpf || "", whatsapp: inc.telefone || "",
+              email: inc.email || "", group: "", active: true,
+              workerType: null, contributionType: inc.classificacao,
+              specialAmount: null, address: inc.endereco, birthDate: inc.nascimento,
+              role: inc.funcao, notes: inc.observacoes, source: "importacao" });
+            imported++;
+          }
+          return { imported, skippedExisting: a.existentes, semCpf: a.novosSemCpf };
         }
         case "deleteMember": {
           s.members = s.members.filter((m) => m.id !== data.id);

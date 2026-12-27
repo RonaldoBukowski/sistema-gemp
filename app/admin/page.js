@@ -18,6 +18,8 @@ export default function Admin() {
   const [evForm, setEvForm] = useState({ title: "", category: "Eventos", startsAt: "", endsAt: "", location: "GEMP — Alvorada/RS", description: "", capacity: 0, price: 0 });
   const [memForm, setMemForm] = useState({ name: "", cpf: "", whatsapp: "", email: "", group: "", password: "", workerType: null, contributionType: "pagante", specialAmount: "" });
   const [memberFilter, setMemberFilter] = useState("todos");
+  const [importFile, setImportFile] = useState(null);
+  const [importPreview, setImportPreview] = useState(null);
   const [shiftMonth, setShiftMonth] = useState(currentMonthKey());
   const [shiftPer, setShiftPer] = useState({ perEntidade: "", perCambao: "" });
   const [chargeForm, setChargeForm] = useState({ description: "Contribuição", amount: "", dueDate: "", memberId: "", allMembers: false, referenceMonth: currentMonthKey() });
@@ -318,6 +320,38 @@ export default function Admin() {
       {tab === "Membros" && (
         <>
           <div className="card">
+            <h3>Importar membros</h3>
+            <p className="muted small">Arquivo JSON de migração (ex.: SISCOM). A prévia mostra quantos são novos e quantos já existem (por CPF ou nome); a importação não duplica. Importados entram sem senha e sem Entidade/Cambão — complete o CPF e defina a senha na edição de cada um para liberar o login.</p>
+            <input type="file" accept=".json,application/json" onChange={async (e) => {
+              const f = e.target.files?.[0];
+              setImportPreview(null); setImportFile(null); setError(""); setMsg("");
+              if (!f) return;
+              if (f.size > 1024 * 1024) { setError("Arquivo maior que 1 MB."); return; }
+              try {
+                const parsed = JSON.parse(await f.text());
+                setImportFile(parsed);
+                const d = await action("previewImportMembers", { file: parsed });
+                if (d) setImportPreview(d.preview);
+              } catch { setError("Não consegui ler o arquivo: precisa ser um JSON válido."); }
+            }} />
+            {importPreview && (
+              <>
+                <p><b>{importPreview.total}</b> no arquivo · <b>{importPreview.novos}</b> novos
+                  ({importPreview.pagantes} pagantes, {importPreview.naoPagantes} não pagantes) ·{" "}
+                  <b>{importPreview.existentes}</b> já existem · <b>{importPreview.semCpf}</b> sem CPF
+                  ({importPreview.novosSemCpf} dos novos).</p>
+                {importPreview.existentesNomes?.length > 0 && (
+                  <p className="muted small">Já existem e serão pulados: {importPreview.existentesNomes.join(", ")}</p>)}
+                <button className="btn" disabled={!importPreview.novos} onClick={async () => {
+                  const d = await action("importMembers", { file: importFile },
+                    "Membros importados.");
+                  if (d) { setImportPreview(null); setImportFile(null);
+                    setMsg(`${d.imported} membro(s) importado(s), ${d.skippedExisting} já existia(m) e foi(ram) pulado(s).`); }
+                }}>Confirmar importação de {importPreview.novos} membro(s)</button>
+              </>
+            )}
+          </div>
+          <div className="card">
             <h3>{memForm.id ? "Editar membro" : "Novo membro"}</h3>
             <div className="row">
               <label>Nome<input value={memForm.name} onChange={(e) => setMemForm({ ...memForm, name: e.target.value })} /></label>
@@ -361,7 +395,8 @@ export default function Admin() {
           {state.members
             .filter((m) => memberFilter === "todos" || (memberFilter === "nenhum" ? !m.workerType : m.workerType === memberFilter))
             .map((m) => (
-            <div className="card" key={m.id}><b>{m.name}</b> <span className="muted small">CPF {m.cpf}{m.group ? ` · ${m.group}` : ""}{m.active === false ? " · INATIVO" : ""}</span>
+            <div className="card" key={m.id}><b>{m.name}</b> <span className="muted small">{m.cpf ? `CPF ${m.cpf}` : "sem CPF"}{m.group ? ` · ${m.group}` : ""}{m.role ? ` · ${m.role}` : ""}{m.active === false ? " · INATIVO" : ""}</span>
+              {m.notes && <div className="muted small">{m.notes}</div>}
               <div className="worker-btns" style={{ marginTop: 8 }}>
                 <button className={`chip narrow ${m.workerType === "entidade" ? "on-entidade" : ""}`}
                   onClick={() => action("setWorkerType", { id: m.id, workerType: m.workerType === "entidade" ? null : "entidade" }, "Tipo de trabalhador atualizado.")}>Entidade</button>
