@@ -4,7 +4,9 @@ import { fmtDateTime, fmtMoney, fmtDate, toLocalInputValue, groupEventsByMonth, 
 import { shiftEventsForMonth } from "../../lib/shifts";
 const CATS = ["Trabalhos/Umbanda", "Junta Médica", "Eventos", "Reuniões", "Cursos/Escola"];
 const SECTORS = ["Secretaria", "Tesouraria", "Coordenação"];
-const TABS = ["Resumo", "Eventos", "Escalas", "Inscrições", "Membros", "Cobranças", "Avisos", "Configurações"];
+const TABS = ["Resumo", "Eventos", "Escalas", "Inscrições", "Membros", "Contribuições", "Avisos", "Configurações"];
+const CONTRIBUTION_TYPES = [["pagante", "Pagante"], ["nao_pagante", "Não pagante"], ["especial", "Especial"]];
+const CLASSIFICATION = { pagante: "MEMBRO OFICIAL", especial: "MEMBRO ESPECIAL", nao_pagante: "MEMBRO AUTORIZADO" };
 
 export default function Admin() {
   const [password, setPassword] = useState("");
@@ -14,11 +16,13 @@ export default function Admin() {
   const [error, setError] = useState("");
   const [msg, setMsg] = useState("");
   const [evForm, setEvForm] = useState({ title: "", category: "Eventos", startsAt: "", endsAt: "", location: "GEMP — Alvorada/RS", description: "", capacity: 0, price: 0 });
-  const [memForm, setMemForm] = useState({ name: "", cpf: "", whatsapp: "", email: "", group: "", password: "", workerType: null });
+  const [memForm, setMemForm] = useState({ name: "", cpf: "", whatsapp: "", email: "", group: "", password: "", workerType: null, contributionType: "pagante", specialAmount: "" });
   const [memberFilter, setMemberFilter] = useState("todos");
   const [shiftMonth, setShiftMonth] = useState(currentMonthKey());
   const [shiftPer, setShiftPer] = useState({ perEntidade: "", perCambao: "" });
-  const [chargeForm, setChargeForm] = useState({ description: "Mensalidade", amount: "", dueDate: "", memberId: "", allMembers: false });
+  const [chargeForm, setChargeForm] = useState({ description: "Contribuição", amount: "", dueDate: "", memberId: "", allMembers: false, referenceMonth: currentMonthKey() });
+  const [genMonth, setGenMonth] = useState(currentMonthKey());
+  const [specialInputs, setSpecialInputs] = useState({});
   const [noticeForm, setNoticeForm] = useState({ sector: "Secretaria", title: "", body: "" });
   const [settingsForm, setSettingsForm] = useState(null);
   const [googleForm, setGoogleForm] = useState({ url: "", category: "Trabalhos/Umbanda" });
@@ -130,15 +134,17 @@ export default function Admin() {
       {!state.settings.pixKey && <div className="error">⚠️ Chave Pix não cadastrada: os links de pagamento mostram instrução de pagar na secretaria. Cadastre em Configurações.</div>}
       {error && <div className="error">{error}</div>}
       {msg && <div className="success">{msg}</div>}
-      <div className="tabs">{TABS.map((t) => <button key={t} className={tab === t ? "on" : ""} onClick={() => setTab(t)}>{t}</button>)}</div>
+      <div className="tabs">{TABS.map((t) => <button key={t} className={tab === t ? "on" : ""} onClick={() => setTab(t)}>
+        {t}{t === "Contribuições" && state.charges.some((c) => c.receipt?.status === "aguardando")
+          ? ` (${state.charges.filter((c) => c.receipt?.status === "aguardando").length})` : ""}</button>)}</div>
 
       {tab === "Resumo" && report && (
         <>
           <div className="grid">
             <div className="card"><b>Arrecadação em eventos</b><h2>{fmtMoney(report.totalEvents)}</h2></div>
-            <div className="card"><b>Mensalidades/cobranças pagas</b><h2>{fmtMoney(report.totalCharges)}</h2></div>
+            <div className="card"><b>Contribuições pagas</b><h2>{fmtMoney(report.totalCharges)}</h2></div>
             <div className="card"><b>Pendências</b><h2>{fmtMoney(report.pendingRegs.reduce((a, r) => a + r.amount, 0) + report.pendingCharges.reduce((a, c) => a + c.amount, 0))}</h2>
-              <p className="muted small">{report.pendingRegs.length} inscrições · {report.pendingCharges.length} cobranças</p></div>
+              <p className="muted small">{report.pendingRegs.length} inscrições · {report.pendingCharges.length} contribuições</p></div>
             <div className="card"><b>Membros ativos</b><h2>{state.members.filter((m) => m.active !== false).length}</h2></div>
           </div>
           <h3>Arrecadação por mês</h3>
@@ -150,10 +156,10 @@ export default function Admin() {
               [["Código", "Evento", "Nome", "WhatsApp", "E-mail", "Valor", "Forma", "Status", "Data"],
                ...state.registrations.map((r) => [r.code, eventTitle(r.eventId), r.name, r.whatsapp, r.email, r.amount, r.paymentMethod, r.status, r.createdAt])])}>
               ⬇ CSV de inscrições</button>
-            <button className="btn ghost narrow" onClick={() => downloadCsv("cobrancas.csv",
+            <button className="btn ghost narrow" onClick={() => downloadCsv("contribuicoes.csv",
               [["Membro", "Descrição", "Valor", "Vencimento", "Status", "Criada em", "Paga em"],
                ...state.charges.map((c) => [memberName(c.memberId), c.description, c.amount, c.dueDate || "", c.status, c.createdAt, c.paidAt || ""])])}>
-              ⬇ CSV de cobranças</button>
+              ⬇ CSV de contribuições</button>
           </div>
         </>
       )}
@@ -330,10 +336,21 @@ export default function Admin() {
                 onClick={() => setMemForm({ ...memForm, workerType: memForm.workerType === "cambao" ? null : "cambao" })}>Cambão</button>
               {!memForm.workerType && <span className="muted small">nenhum</span>}
             </div>
+            <label>Classificação da contribuição</label>
+            <div className="worker-btns" style={{ marginBottom: 12, alignItems: "center" }}>
+              {CONTRIBUTION_TYPES.map(([v, label]) => (
+                <button key={v} type="button" className={`chip narrow ${memForm.contributionType === v ? "on" : ""}`}
+                  onClick={() => setMemForm({ ...memForm, contributionType: v })}>{label}</button>
+              ))}
+              <input type="number" min="0" step="0.01" placeholder="Valor especial R$"
+                style={{ width: 170, margin: 0 }} value={memForm.specialAmount ?? ""}
+                onChange={(e) => setMemForm({ ...memForm, specialAmount: e.target.value })} />
+              <span className="muted small">{CLASSIFICATION[memForm.contributionType] || ""}</span>
+            </div>
             <label>{memForm.id ? "Nova senha (deixe vazio para manter)" : "Senha inicial"}<input type="text" value={memForm.password} onChange={(e) => setMemForm({ ...memForm, password: e.target.value })} /></label>
             <button className="btn" onClick={async () => {
               const d = await action("saveMember", memForm, "Membro salvo.");
-              if (d) setMemForm({ name: "", cpf: "", whatsapp: "", email: "", group: "", password: "", workerType: null });
+              if (d) setMemForm({ name: "", cpf: "", whatsapp: "", email: "", group: "", password: "", workerType: null, contributionType: "pagante", specialAmount: "" });
             }}>Salvar membro</button>
           </div>
           <div className="row" style={{ justifyContent: "flex-start" }}>
@@ -351,8 +368,24 @@ export default function Admin() {
                 <button className={`chip narrow ${m.workerType === "cambao" ? "on-cambao" : ""}`}
                   onClick={() => action("setWorkerType", { id: m.id, workerType: m.workerType === "cambao" ? null : "cambao" }, "Tipo de trabalhador atualizado.")}>Cambão</button>
               </div>
+              <div className="worker-btns" style={{ marginTop: 8, alignItems: "center" }}>
+                {CONTRIBUTION_TYPES.map(([v, label]) => (
+                  <button key={v} className={`chip narrow ${(m.contributionType || "pagante") === v ? "on" : ""}`}
+                    onClick={() => action("setContributionType", { id: m.id, contributionType: v }, "Classificação atualizada.")}>{label}</button>
+                ))}
+                <input type="number" min="0" step="0.01" placeholder="Valor especial R$"
+                  style={{ width: 150, margin: 0 }}
+                  value={specialInputs[m.id] ?? (m.specialAmount ?? "")}
+                  onChange={(e) => setSpecialInputs({ ...specialInputs, [m.id]: e.target.value })} />
+                <button className="btn ghost small narrow"
+                  onClick={() => action("setContributionType",
+                    { id: m.id, contributionType: m.contributionType || "pagante", specialAmount: specialInputs[m.id] ?? m.specialAmount ?? "" },
+                    "Valor especial salvo.")}>Salvar valor</button>
+                <span className="muted small">{CLASSIFICATION[m.contributionType || "pagante"]}
+                  {(m.contributionType === "especial" && m.specialAmount != null) ? ` · ${fmtMoney(m.specialAmount)}/mês` : ""}</span>
+              </div>
               <div className="row" style={{ marginTop: 8 }}>
-                <button className="btn ghost small narrow" onClick={() => setMemForm({ ...m, password: "" })}>Editar</button>
+                <button className="btn ghost small narrow" onClick={() => setMemForm({ ...m, password: "", specialAmount: m.specialAmount ?? "" })}>Editar</button>
                 <button className="btn danger small narrow" onClick={() => confirm("Excluir este membro?") && action("deleteMember", { id: m.id }, "Membro excluído.")}>Excluir</button>
               </div>
             </div>
@@ -360,10 +393,10 @@ export default function Admin() {
         </>
       )}
 
-      {tab === "Cobranças" && (
+      {tab === "Contribuições" && (
         <>
           <div className="card">
-            <h3>Nova cobrança / mensalidade</h3>
+            <h3>Nova contribuição</h3>
             <div className="row">
               <label>Descrição<input value={chargeForm.description} onChange={(e) => setChargeForm({ ...chargeForm, description: e.target.value })} /></label>
               <label>Valor R$<input type="number" min="0" step="0.01" value={chargeForm.amount} onChange={(e) => setChargeForm({ ...chargeForm, amount: e.target.value })} /></label>
@@ -379,15 +412,51 @@ export default function Admin() {
                 {state.members.filter((m) => m.active !== false).map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
               </select></label>
             )}
-            <button className="btn" onClick={() => action("createCharge", chargeForm, "Cobrança(s) criada(s).")}>Gerar cobrança</button>
+            <label>Mês de referência (opcional)<input type="month" value={chargeForm.referenceMonth}
+              onChange={(e) => setChargeForm({ ...chargeForm, referenceMonth: e.target.value })} /></label>
+            <button className="btn" onClick={() => action("createCharge", chargeForm, "Contribuição(ões) criada(s).")}>Gerar contribuição</button>
           </div>
+          <div className="card">
+            <h3>Gerar contribuições do mês</h3>
+            <p className="muted small">Gera a contribuição mensal de todos os membros ativos conforme a classificação:
+              pagantes pelo valor padrão de Configurações, especiais pelo valor fixado, não pagantes são pulados.
+              Mês já lançado não duplica.</p>
+            <div className="row">
+              <label>Mês de referência<input type="month" value={genMonth} onChange={(e) => setGenMonth(e.target.value)} /></label>
+              <button className="btn narrow" onClick={async () => {
+                const d = await action("generateContributions", { month: genMonth });
+                if (d) setMsg(`Contribuições de ${monthLabel(genMonth)}: ${d.created} criada(s), ${d.skippedExisting} já existia(m), ${d.skippedNonPayer} não pagante(s) pulado(s)${d.skippedNoAmount ? `, ${d.skippedNoAmount} sem valor definido` : ""}.`);
+              }}>Gerar contribuições do mês</button>
+            </div>
+          </div>
+          {state.charges.some((c) => c.receipt?.status === "aguardando") && (
+            <div className="error">🧾 {state.charges.filter((c) => c.receipt?.status === "aguardando").length} comprovante(s) aguardando conferência abaixo.</div>
+          )}
           <table><thead><tr><th>Membro</th><th>Descrição</th><th>Valor</th><th>Status</th><th>Ações</th></tr></thead>
             <tbody>{state.charges.map((c) => (
               <tr key={c.id}><td>{memberName(c.memberId)}</td><td>{c.description}{c.dueDate ? <><br /><span className="muted small">vence {fmtDate(c.dueDate)}</span></> : ""}</td>
-                <td>{fmtMoney(c.amount)}</td><td><span className={`badge ${c.status}`}>{c.status}</span></td>
+                <td>{fmtMoney(c.amount)}</td>
+                <td><span className={`badge ${c.receipt?.status === "aguardando" ? "aguardando" : c.status}`}>
+                  {c.receipt?.status === "aguardando" ? "aguardando baixa" : c.status}</span>
+                  {c.referenceMonth && <><br /><span className="muted small">{monthLabel(c.referenceMonth)}</span></>}
+                  {c.receipt?.status === "aguardando" && <><br /><span className="muted small">
+                    comprovante {c.receipt.channel === "whatsapp" ? "pelo WhatsApp" : "pelo aplicativo"}</span></>}
+                </td>
                 <td><div className="row">
                   <a className="btn ghost small narrow" href={`/cobranca/${c.id}`} target="_blank" rel="noreferrer">Link pgto</a>
-                  {c.status !== "paga" && <button className="btn small narrow" onClick={() => action("setChargeStatus", { id: c.id, status: "paga" }, "Baixa realizada.")}>Confirmar pgto</button>}
+                  {c.receipt?.hasFile && (
+                    <button className="btn ghost small narrow" onClick={async () => {
+                      const res = await fetch(`/api/admin/receipt/${c.id}`, { headers: { "x-admin-password": password } });
+                      if (!res.ok) { setError("Erro ao abrir o comprovante."); return; }
+                      const url = URL.createObjectURL(await res.blob());
+                      window.open(url, "_blank");
+                    }}>Ver comprovante</button>
+                  )}
+                  {c.receipt?.status === "aguardando" && <>
+                    <button className="btn small narrow" onClick={() => action("reviewReceipt", { id: c.id, decision: "aprovar" }, "Comprovante aprovado e baixa realizada.")}>Aprovar e dar baixa</button>
+                    <button className="btn danger small narrow" onClick={() => confirm("Recusar este comprovante? O mês volta a ficar em aberto e o membro é avisado.") && action("reviewReceipt", { id: c.id, decision: "recusar" }, "Comprovante recusado; membro avisado.")}>Recusar</button>
+                  </>}
+                  {c.status !== "paga" && c.receipt?.status !== "aguardando" && <button className="btn small narrow" onClick={() => action("setChargeStatus", { id: c.id, status: "paga" }, "Baixa realizada.")}>Confirmar pgto</button>}
                   {c.status !== "cancelada" && <button className="btn danger small narrow" onClick={() => action("setChargeStatus", { id: c.id, status: "cancelada" })}>Cancelar</button>}
                 </div></td></tr>
             ))}</tbody></table>
@@ -479,10 +548,16 @@ export default function Admin() {
         </div>
         <div className="card">
           <h3>Recebimento via Pix</h3>
-          <p className="muted small">A chave Pix é usada para gerar o QR Code e o copia-e-cola nos links de pagamento de eventos e mensalidades. A baixa é manual, após conferir o comprovante.</p>
+          <p className="muted small">A chave Pix é usada para gerar o QR Code e o copia-e-cola nos links de pagamento de eventos e contribuições. A baixa é manual, após conferir o comprovante.</p>
           <label>Chave Pix<input value={settingsForm.pixKey} onChange={(e) => setSettingsForm({ ...settingsForm, pixKey: e.target.value })} placeholder="CPF, CNPJ, e-mail, telefone ou chave aleatória" /></label>
           <label>Nome do recebedor<input value={settingsForm.pixName} onChange={(e) => setSettingsForm({ ...settingsForm, pixName: e.target.value })} /></label>
           <label>Cidade<input value={settingsForm.pixCity} onChange={(e) => setSettingsForm({ ...settingsForm, pixCity: e.target.value })} /></label>
+          <label>Valor padrão da contribuição mensal (R$, igual para todos os pagantes)
+            <input type="number" min="0" step="0.01" value={settingsForm.defaultContributionAmount ?? ""}
+              onChange={(e) => setSettingsForm({ ...settingsForm, defaultContributionAmount: e.target.value })} /></label>
+          <label>WhatsApp da secretaria (recebe os comprovantes)
+            <input value={settingsForm.secretaryWhatsapp || ""} placeholder="51 99999-9999"
+              onChange={(e) => setSettingsForm({ ...settingsForm, secretaryWhatsapp: e.target.value })} /></label>
           <button className="btn" onClick={() => action("saveSettings", settingsForm, "Configurações salvas.")}>Salvar configurações</button>
         </div>
         </>

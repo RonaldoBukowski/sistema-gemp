@@ -3,10 +3,20 @@ import { mutateState, checkAdmin, uid, hashPassword, onlyDigits, safeSettings, C
 import { validateGoogleCalendarUrl, syncGoogleCalendar } from "../../../../lib/googleCalendar";
 import { WORKER_TYPES, WORKER_LABEL, shiftEventsForMonth, generateRotation, shiftWhatsAppText, shiftCsvRows } from "../../../../lib/shifts";
 import { monthLabel, fmtDateTime, normalizeRecessDates, isRecessEvent, duplicateHiddenIds } from "../../../../lib/format";
+import { CONTRIBUTION_TYPES, contributionTypeOf, monthlyAmountFor, isValidMonthKey, adminCharge } from "../../../../lib/contributions";
 import crypto from "crypto";
 export const dynamic = "force-dynamic";
 
 function fail(msg, status = 400) { throw Object.assign(new Error(msg), { status }); }
+
+// aviso no aplicativo quando a contribuição é confirmada (baixa)
+function notifyContributionPaid(s, c) {
+  s.memberNotices.push({ id: uid("avn_"), memberId: c.memberId,
+    kind: "contribuicao", title: "Contribuição confirmada ✓",
+    body: `Sua contribuição${c.referenceMonth ? ` de ${monthLabel(c.referenceMonth)}` : ""} foi confirmada pela secretaria. Obrigado(a)!`,
+    dedupeKey: `contribuicao-paga:${c.id}:${c.paidAt || ""}`,
+    createdAt: new Date().toISOString(), readAt: null });
+}
 
 export async function POST(req) {
   if (!(await checkAdmin(req))) return NextResponse.json({ error: "Não autorizado." }, { status: 401 });
@@ -25,7 +35,9 @@ export async function POST(req) {
             pixKey: String(data.pixKey || "").trim(),
             pixName: String(data.pixName || "").trim().slice(0, 60),
             pixCity: String(data.pixCity || "").trim().slice(0, 40),
-            houseName: String(data.houseName || s.settings.houseName).trim().slice(0, 80) };
+            houseName: String(data.houseName || s.settings.houseName).trim().slice(0, 80),
+            defaultContributionAmount: Math.max(0, Number(data.defaultContributionAmount) || 0),
+            secretaryWhatsapp: onlyDigits(data.secretaryWhatsapp) };
           return { settings: safeSettings(s.settings) };
         }
         case "saveRecessDates": {
@@ -110,6 +122,9 @@ export async function POST(req) {
             whatsapp: onlyDigits(data.whatsapp), email: String(data.email || "").trim(),
             group: String(data.group || "").slice(0, 60), active: data.active !== false,
             workerType: WORKER_TYPES.includes(data.workerType) ? data.workerType : null,
+            contributionType: CONTRIBUTION_TYPES.includes(data.contributionType) ? data.contributionType : "pagante",
+            specialAmount: data.specialAmount === "" || data.specialAmount == null
+              ? null : Math.max(0, Number(data.specialAmount) || 0),
           });
           if (data.password) member.passwordHash = hashPassword(data.password);
           const { passwordHash, ...safe } = member;
@@ -121,27 +136,115 @@ export async function POST(req) {
         }
         case "createCharge": {
           const amount = Number(data.amount);
-          if (!data.description || !(amount > 0)) fail("Informe descrição e valor da cobrança.");
+          if (!data.description || !(amount > 0)) fail("Informe descrição e valor da contribuição.");
+          const referenceMonth = isValidMonthKey(data.referenceMonth) ? data.referenceMonth : null;
           const targets = data.allMembers
             ? s.members.filter((m) => m.active !== false)
             : s.members.filter((m) => m.id === data.memberId);
           if (!targets.length) fail("Nenhum membro selecionado (cadastre membros ativos primeiro).");
-          const created = targets.map((m) => {
+          const created = [];
+          let skipped = 0;
+          for (const m of targets) {
+            // mês de referência não duplica para o mesmo membro
+            if (referenceMonth && s.charges.some((c) => c.memberId === m.id &&
+                c.referenceMonth === referenceMonth && c.status !== "cancelada")) { skipped++; continue; }
             const charge = { id: uid("cob_"), memberId: m.id, description: String(data.description).slice(0, 140),
               amount, dueDate: data.dueDate || null, status: "pendente",
+              referenceMonth, receipt: null, confirmationMethod: null,
               createdAt: new Date().toISOString(), paidAt: null };
             s.charges.push(charge);
-            return charge;
-          });
-          return { created: created.length, charges: created };
+            created.push(charge);
+          }
+          return { created: created.length, skipped, charges: created.map(adminCharge) };
         }
         case "setChargeStatus": {
           const c = s.charges.find((x) => x.id === data.id);
-          if (!c) fail("Cobrança não encontrada.", 404);
+          if (!c) fail("Contribuição não encontrada.", 404);
           if (!["pendente", "paga", "cancelada"].includes(data.status)) fail("Status inválido.");
+          const wasPaid = c.status === "paga";
           c.status = data.status;
           c.paidAt = data.status === "paga" ? (c.paidAt || new Date().toISOString()) : null;
-          return { charge: c };
+          if (data.status === "paga") {
+            c.confirmationMethod = c.confirmationMethod || "manual";
+            if (c.receipt?.status === "aguardando") {
+              c.receipt = { ...c.receipt, status: "confirmado", reviewedAt: new Date().toISOString() };
+            }
+            if (!wasPaid) notifyContributionPaid(s, c);
+          }
+          return { charge: adminCharge(c) };
+        }
+        case "setContributionType": {
+          const m = s.members.find((x) => x.id === data.id);
+          if (!m) fail("Membro não encontrado.", 404);
+          if (!CONTRIBUTION_TYPES.includes(data.contributionType)) fail("Classificação inválida.");
+          m.contributionType = data.contributionType;
+          if ("specialAmount" in data) {
+            m.specialAmount = data.specialAmount === "" || data.specialAmount == null
+              ? null : Math.max(0, Number(data.specialAmount) || 0);
+          }
+          const { passwordHash, ...safe } = m;
+          return { member: safe };
+        }
+        case "generateContributions": {
+          const month = String(data.month || "");
+          if (!isValidMonthKey(month)) fail("Informe o mês de referência das contribuições.");
+          const created = [];
+          let skippedExisting = 0, skippedNonPayer = 0, skippedNoAmount = 0;
+          for (const m of s.members.filter((x) => x.active !== false)) {
+            if (contributionTypeOf(m) === "nao_pagante") { skippedNonPayer++; continue; }
+            const amount = monthlyAmountFor(m, s.settings);
+            if (!(amount > 0)) { skippedNoAmount++; continue; }
+            if (s.charges.some((c) => c.memberId === m.id && c.referenceMonth === month &&
+                c.status !== "cancelada")) { skippedExisting++; continue; }
+            const charge = { id: uid("cob_"), memberId: m.id,
+              description: `Contribuição — ${monthLabel(month)}`,
+              amount, dueDate: `${month}-10`, status: "pendente",
+              referenceMonth: month, receipt: null, confirmationMethod: null,
+              createdAt: new Date().toISOString(), paidAt: null };
+            s.charges.push(charge);
+            created.push(charge);
+          }
+          return { month, created: created.length, skippedExisting,
+            skippedNonPayer, skippedNoAmount, charges: created.map(adminCharge) };
+        }
+        case "reviewReceipt": {
+          const c = s.charges.find((x) => x.id === data.id);
+          if (!c) fail("Contribuição não encontrada.", 404);
+          if (!c.receipt || c.receipt.status !== "aguardando")
+            fail("Não há comprovante aguardando conferência nesta contribuição.", 409);
+          if (!["aprovar", "recusar"].includes(data.decision)) fail("Decisão inválida.");
+          const now = new Date().toISOString();
+          if (data.decision === "aprovar") {
+            c.receipt = { ...c.receipt, status: "confirmado", reviewedAt: now };
+            c.status = "paga";
+            c.paidAt = c.paidAt || now;
+            c.confirmationMethod = "manual";
+            notifyContributionPaid(s, c);
+          } else {
+            c.receipt = { ...c.receipt, status: "recusado", reviewedAt: now };
+            c.status = "pendente";
+            s.memberNotices.push({ id: uid("avn_"), memberId: c.memberId,
+              kind: "contribuicao", title: "Comprovante não confirmado",
+              body: `O comprovante da contribuição${c.referenceMonth ? ` de ${monthLabel(c.referenceMonth)}` : ""} não foi confirmado pela secretaria e o mês voltou a ficar em aberto. Confira o pagamento e envie o comprovante novamente, por favor.`,
+              dedupeKey: `comprovante-recusado:${c.id}:${now}`,
+              createdAt: now, readAt: null });
+          }
+          return { charge: adminCharge(c) };
+        }
+        // estrutura para baixa automática futura via gateway Pix:
+        // o provedor confirma por id externo, sem comprovante manual
+        case "confirmChargeByProvider": {
+          const c = s.charges.find((x) => x.id === data.id);
+          if (!c) fail("Contribuição não encontrada.", 404);
+          if (!data.provider) fail("Informe o provedor de pagamento.");
+          const wasPaid = c.status === "paga";
+          c.status = "paga";
+          c.paidAt = c.paidAt || new Date().toISOString();
+          c.confirmationMethod = "gateway";
+          c.paymentProvider = String(data.provider).slice(0, 60);
+          c.providerPaymentId = data.providerPaymentId ? String(data.providerPaymentId).slice(0, 120) : null;
+          if (!wasPaid) notifyContributionPaid(s, c);
+          return { charge: adminCharge(c) };
         }
         case "saveNotice": {
           if (!data.title || !data.body) fail("Informe título e texto do aviso.");

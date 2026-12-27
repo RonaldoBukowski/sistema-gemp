@@ -88,3 +88,20 @@ button.chip.on-cambao{background:var(--green);color:#06142e;border-color:var(--g
 .notice-unread{border-color:var(--yellow)}
 .badge.recesso{background:rgba(255,122,107,.18);color:#ff9d8f;margin-left:6px}
 .badge.duplicata{background:rgba(255,213,77,.16);color:var(--warn);margin-left:6px}
+.member-classification{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.classification-badge{background:var(--yellow);color:#06142e;font-weight:900;letter-spacing:1px;font-size:13px;padding:5px 12px;border-radius:999px}
+.contribution-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:10px;margin:14px 0}
+.contribution-month{display:flex;flex-direction:column;align-items:center;gap:2px;padding:14px 8px;border-radius:14px;border:2px solid var(--line);background:var(--bg2);color:var(--text);cursor:pointer;font-family:inherit}
+.contribution-month:disabled{cursor:default}
+.contribution-month .cm-month{font-weight:900;font-size:17px;text-transform:uppercase;letter-spacing:1px}
+.contribution-month .cm-amount{font-weight:700;font-size:14px}
+.contribution-month .cm-status{font-size:11px;opacity:.9}
+.contribution-month.pago{background:#14532d;border-color:var(--green);color:#d9ffe6}
+.contribution-month.aberto{background:#7f1d1d;border-color:#ef4444;color:#ffe1e1}
+.contribution-month.aguardando{background:#713f12;border-color:var(--warn);color:#fff3c4}
+.contribution-month.futuro,.contribution-month.sem-lancamento{background:transparent;border-style:dashed;color:var(--muted)}
+.contribution-month.open{outline:3px solid var(--sky);outline-offset:2px}
+.legend-dot{display:inline-block;width:10px;height:10px;border-radius:50%;vertical-align:middle}
+.legend-dot.pago{background:var(--green)}.legend-dot.aberto{background:#ef4444}
+.legend-dot.aguardando{background:var(--warn)}.legend-dot.futuro{background:transparent;border:1px dashed var(--muted)}
+.badge.aguardando{background:rgba(255,213,77,.16);color:var(--warn)}
