@@ -32,6 +32,8 @@ const blob = {
   },
   async put(path, body, opts = {}) {
     blob.putCount++;
+    if (opts.cacheControlMaxAge !== undefined && opts.cacheControlMaxAge < 60)
+      throw Object.assign(new Error("cacheControlMaxAge must be at least 60"), { status: 400 });
     if (blob.failPuts) throw Object.assign(new Error("blob indisponível"), { status: 500 });
     if (blob.onNextPut) { const hook = blob.onNextPut; blob.onNextPut = null; hook(); }
     if (opts.ifNoneMatch === "*" && blob.body !== null)
