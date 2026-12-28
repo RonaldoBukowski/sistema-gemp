@@ -29,6 +29,8 @@ export async function POST(req) {
     return NextResponse.json({ ok: true, sync: result });
   }
   try {
+    // prévia/exportação não alteram o estado: não gravar (nem bump de etag)
+    const readOnly = action === "previewImportMembers" || action === "exportShift";
     const result = await mutateState((s) => {
       switch (action) {
         case "saveSettings": {
@@ -406,7 +408,7 @@ export async function POST(req) {
         }
         default: fail("Ação desconhecida.");
       }
-    });
+    }, { skipWrite: readOnly });
     return NextResponse.json({ ok: true, ...result });
   } catch (err) {
     return NextResponse.json({ error: err.message }, { status: err.status || 500 });

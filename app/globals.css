@@ -91,9 +91,10 @@ button.chip.on-cambao{background:var(--green);color:#06142e;border-color:var(--g
 .member-classification{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .classification-badge{background:var(--yellow);color:#06142e;font-weight:900;letter-spacing:1px;font-size:13px;padding:5px 12px;border-radius:999px}
 .contribution-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:10px;margin:14px 0}
-.contribution-month{display:flex;flex-direction:column;align-items:center;gap:2px;padding:14px 8px;border-radius:14px;border:2px solid var(--line);background:var(--bg2);color:var(--text);cursor:pointer;font-family:inherit}
+.contribution-month{display:flex;flex-direction:column;align-items:center;gap:2px;padding:16px 8px;border-radius:14px;border:2px solid var(--line);background:var(--bg2);color:var(--text);cursor:pointer;font-family:inherit}
 .contribution-month:disabled{cursor:default}
 .contribution-month .cm-month{font-weight:900;font-size:17px;text-transform:uppercase;letter-spacing:1px}
+.contribution-month .cm-year{font-weight:700;font-size:12px;opacity:.85;line-height:1}
 .contribution-month .cm-amount{font-weight:700;font-size:14px}
 .contribution-month .cm-status{font-size:11px;opacity:.9}
 .contribution-month.pago{background:#14532d;border-color:var(--green);color:#d9ffe6}

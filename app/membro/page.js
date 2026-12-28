@@ -243,6 +243,7 @@ export default function Membro() {
                   onClick={() => charge && openCharge(month, charge)}
                   disabled={!charge}>
                   <span className="cm-month">{MONTH_SHORT[Number(month.slice(5)) - 1]}</span>
+                  <span className="cm-year">{month.slice(0, 4)}</span>
                   <span className="cm-amount">{amount > 0 ? fmtMoney(amount) : "—"}</span>
                   <span className="cm-status">{STATUS_LABEL[status]}</span>
                 </button>

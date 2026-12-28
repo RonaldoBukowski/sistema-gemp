@@ -376,10 +376,11 @@ export default function Admin() {
                 <button key={v} type="button" className={`chip narrow ${memForm.contributionType === v ? "on" : ""}`}
                   onClick={() => setMemForm({ ...memForm, contributionType: v })}>{label}</button>
               ))}
-              <input type="number" min="0" step="0.01" placeholder="Valor especial R$"
+              <input type="number" min="0" step="0.01" placeholder="Valor (R$)"
                 style={{ width: 170, margin: 0 }} value={memForm.specialAmount ?? ""}
                 onChange={(e) => setMemForm({ ...memForm, specialAmount: e.target.value })} />
               <span className="muted small">{CLASSIFICATION[memForm.contributionType] || ""}</span>
+              <span className="muted small">{memForm.contributionType === "pagante" ? "em branco = valor padrão das Configurações" : memForm.contributionType === "especial" ? "valor fixado deste membro" : "sem contribuição mensal"}</span>
             </div>
             <label>{memForm.id ? "Nova senha (deixe vazio para manter)" : "Senha inicial"}<input type="text" value={memForm.password} onChange={(e) => setMemForm({ ...memForm, password: e.target.value })} /></label>
             <button className="btn" onClick={async () => {
@@ -408,16 +409,16 @@ export default function Admin() {
                   <button key={v} className={`chip narrow ${(m.contributionType || "pagante") === v ? "on" : ""}`}
                     onClick={() => action("setContributionType", { id: m.id, contributionType: v }, "Classificação atualizada.")}>{label}</button>
                 ))}
-                <input type="number" min="0" step="0.01" placeholder="Valor especial R$"
+                <input type="number" min="0" step="0.01" placeholder="Valor (R$)"
                   style={{ width: 150, margin: 0 }}
                   value={specialInputs[m.id] ?? (m.specialAmount ?? "")}
                   onChange={(e) => setSpecialInputs({ ...specialInputs, [m.id]: e.target.value })} />
                 <button className="btn ghost small narrow"
                   onClick={() => action("setContributionType",
                     { id: m.id, contributionType: m.contributionType || "pagante", specialAmount: specialInputs[m.id] ?? m.specialAmount ?? "" },
-                    "Valor especial salvo.")}>Salvar valor</button>
+                    "Valor salvo.")}>Salvar valor</button>
                 <span className="muted small">{CLASSIFICATION[m.contributionType || "pagante"]}
-                  {(m.contributionType === "especial" && m.specialAmount != null) ? ` · ${fmtMoney(m.specialAmount)}/mês` : ""}</span>
+                  {((m.contributionType || "pagante") !== "nao_pagante" && m.specialAmount != null) ? ` · ${fmtMoney(m.specialAmount)}/mês` : ""}</span>
               </div>
               <div className="row" style={{ marginTop: 8 }}>
                 <button className="btn ghost small narrow" onClick={() => setMemForm({ ...m, password: "", specialAmount: m.specialAmount ?? "" })}>Editar</button>
@@ -454,7 +455,7 @@ export default function Admin() {
           <div className="card">
             <h3>Gerar contribuições do mês</h3>
             <p className="muted small">Gera a contribuição mensal de todos os membros ativos conforme a classificação:
-              pagantes pelo valor padrão de Configurações, especiais pelo valor fixado, não pagantes são pulados.
+              pagantes pelo valor próprio (campo “Valor (R$)” em Membros) ou, em branco, pelo valor padrão de Configurações; especiais pelo valor fixado; não pagantes são pulados.
               Mês já lançado não duplica.</p>
             <div className="row">
               <label>Mês de referência<input type="month" value={genMonth} onChange={(e) => setGenMonth(e.target.value)} /></label>
@@ -587,7 +588,7 @@ export default function Admin() {
           <label>Chave Pix<input value={settingsForm.pixKey} onChange={(e) => setSettingsForm({ ...settingsForm, pixKey: e.target.value })} placeholder="CPF, CNPJ, e-mail, telefone ou chave aleatória" /></label>
           <label>Nome do recebedor<input value={settingsForm.pixName} onChange={(e) => setSettingsForm({ ...settingsForm, pixName: e.target.value })} /></label>
           <label>Cidade<input value={settingsForm.pixCity} onChange={(e) => setSettingsForm({ ...settingsForm, pixCity: e.target.value })} /></label>
-          <label>Valor padrão da contribuição mensal (R$, igual para todos os pagantes)
+          <label>Valor padrão da contribuição mensal (R$, para pagantes sem valor próprio)
             <input type="number" min="0" step="0.01" value={settingsForm.defaultContributionAmount ?? ""}
               onChange={(e) => setSettingsForm({ ...settingsForm, defaultContributionAmount: e.target.value })} /></label>
           <label>WhatsApp da secretaria (recebe os comprovantes)
