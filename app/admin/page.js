@@ -24,6 +24,7 @@ export default function Admin() {
   const [shiftPer, setShiftPer] = useState({ perEntidade: "", perCambao: "" });
   const [chargeForm, setChargeForm] = useState({ description: "Contribuição", amount: "", dueDate: "", memberId: "", allMembers: false, referenceMonth: currentMonthKey() });
   const [genMonth, setGenMonth] = useState(currentMonthKey());
+  const [delMonth, setDelMonth] = useState(currentMonthKey());
   const [specialInputs, setSpecialInputs] = useState({});
   const [noticeForm, setNoticeForm] = useState({ sector: "Secretaria", title: "", body: "" });
   const [settingsForm, setSettingsForm] = useState(null);
@@ -131,14 +132,16 @@ export default function Admin() {
 
   return (
     <>
-      <h1>Painel administrativo</h1>
-      {!state.blobConfigured && <div className="error">⚠️ Vercel Blob não configurado: os dados estão só em memória e serão perdidos ao reiniciar. Conecte um Blob store privado ao projeto (veja o README).</div>}
-      {!state.settings.pixKey && <div className="error">⚠️ Chave Pix não cadastrada: os links de pagamento mostram instrução de pagar na secretaria. Cadastre em Configurações.</div>}
-      {error && <div className="error">{error}</div>}
-      {msg && <div className="success">{msg}</div>}
-      <div className="tabs">{TABS.map((t) => <button key={t} className={tab === t ? "on" : ""} onClick={() => setTab(t)}>
-        {t}{t === "Contribuições" && state.charges.some((c) => c.receipt?.status === "aguardando")
-          ? ` (${state.charges.filter((c) => c.receipt?.status === "aguardando").length})` : ""}</button>)}</div>
+      <div className="admin-sticky">
+        <h1>Painel administrativo</h1>
+        {!state.blobConfigured && <div className="error">⚠️ Vercel Blob não configurado: os dados estão só em memória e serão perdidos ao reiniciar. Conecte um Blob store privado ao projeto (veja o README).</div>}
+        {!state.settings.pixKey && <div className="error">⚠️ Chave Pix não cadastrada: os links de pagamento mostram instrução de pagar na secretaria. Cadastre em Configurações.</div>}
+        {error && <div className="error">{error}</div>}
+        {msg && <div className="success">{msg}</div>}
+        <div className="tabs">{TABS.map((t) => <button key={t} className={tab === t ? "on" : ""} onClick={() => { setTab(t); window.scrollTo({ top: 0 }); }}>
+          {t}{t === "Contribuições" && state.charges.some((c) => c.receipt?.status === "aguardando")
+            ? ` (${state.charges.filter((c) => c.receipt?.status === "aguardando").length})` : ""}</button>)}</div>
+      </div>
 
       {tab === "Resumo" && report && (
         <>
@@ -465,6 +468,27 @@ export default function Admin() {
               }}>Gerar contribuições do mês</button>
             </div>
           </div>
+          {(() => {
+            const monthCharges = state.charges.filter((c) => c.referenceMonth === delMonth && c.status !== "cancelada");
+            const open = monthCharges.filter((c) => c.status !== "paga");
+            const paid = monthCharges.filter((c) => c.status === "paga");
+            const total = monthCharges.reduce((a, c) => a + (c.amount || 0), 0);
+            return (
+              <div className="card">
+                <h3>Excluir lançamentos do mês</h3>
+                <p className="muted small">Cancela de uma vez todos os lançamentos do mês escolhido — inclusive os já pagos, que deixam de contar como recebidos. Depois, o mês pode ser gerado novamente em “Gerar contribuições do mês”.</p>
+                <div className="row">
+                  <label>Mês de referência<input type="month" value={delMonth} onChange={(e) => setDelMonth(e.target.value)} /></label>
+                  <button className="btn danger narrow" disabled={!monthCharges.length} onClick={async () => {
+                    if (!confirm(`Excluir os lançamentos de ${monthLabel(delMonth)}?\n\n${monthCharges.length} lançamento(s) serão cancelados (${open.length} em aberto e ${paid.length} já pago(s), total ${fmtMoney(total)}).\nOs pagos deixam de contar como recebidos. O mês poderá ser gerado novamente.`)) return;
+                    const d = await action("cancelMonthCharges", { month: delMonth });
+                    if (d) setMsg(`Lançamentos de ${monthLabel(delMonth)} excluídos: ${d.cancelled} cancelado(s)${d.cancelledPaid ? `, sendo ${d.cancelledPaid} já pago(s)` : ""}.`);
+                  }}>Excluir lançamentos mês</button>
+                </div>
+                <p className="muted small">{monthLabel(delMonth)}: {monthCharges.length} lançamento(s) · {open.length} em aberto · {paid.length} pago(s) · total {fmtMoney(total)}.</p>
+              </div>
+            );
+          })()}
           {state.charges.some((c) => c.receipt?.status === "aguardando") && (
             <div className="error">🧾 {state.charges.filter((c) => c.receipt?.status === "aguardando").length} comprovante(s) aguardando conferência abaixo.</div>
           )}

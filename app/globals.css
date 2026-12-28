@@ -106,3 +106,8 @@ button.chip.on-cambao{background:var(--green);color:#06142e;border-color:var(--g
 .legend-dot.pago{background:var(--green)}.legend-dot.aberto{background:#ef4444}
 .legend-dot.aguardando{background:var(--warn)}.legend-dot.futuro{background:transparent;border:1px dashed var(--muted)}
 .badge.aguardando{background:rgba(255,213,77,.16);color:var(--warn)}
+.admin-sticky{position:sticky;top:69px;z-index:15;background:rgba(6,20,46,.97);backdrop-filter:blur(6px);padding:10px 0 4px;margin:0 -4px}
+.admin-sticky h1{margin:6px 0 8px}
+.admin-sticky .tabs{margin:10px 0 8px}
+.admin-sticky .error,.admin-sticky .success{margin:6px 0}
+@media(max-width:640px){.admin-sticky{top:61px;padding-top:6px}.admin-sticky h1{font-size:22px;margin:2px 0 6px}.admin-sticky .tabs{flex-wrap:nowrap;overflow-x:auto;padding-bottom:6px;scrollbar-width:none}.admin-sticky .tabs::-webkit-scrollbar{display:none}.admin-sticky .tabs button{flex:0 0 auto}}

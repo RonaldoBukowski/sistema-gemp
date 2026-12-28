@@ -240,6 +240,23 @@ export async function POST(req) {
           return { month, created: created.length, skippedExisting,
             skippedNonPayer, skippedNoAmount, charges: created.map(adminCharge) };
         }
+        case "cancelMonthCharges": {
+          const month = String(data.month || "");
+          if (!isValidMonthKey(month)) fail("Informe o mês dos lançamentos a excluir.");
+          let cancelled = 0, cancelledPaid = 0, total = 0;
+          for (const c of s.charges) {
+            if (c.referenceMonth !== month || c.status === "cancelada") continue;
+            if (c.status === "paga") cancelledPaid++;
+            total += c.amount || 0;
+            c.status = "cancelada";
+            c.paidAt = null;
+            if (c.receipt?.status === "aguardando") {
+              c.receipt = { ...c.receipt, status: "recusado", reviewedAt: new Date().toISOString() };
+            }
+            cancelled++;
+          }
+          return { month, cancelled, cancelledPaid, total };
+        }
         case "reviewReceipt": {
           const c = s.charges.find((x) => x.id === data.id);
           if (!c) fail("Contribuição não encontrada.", 404);
