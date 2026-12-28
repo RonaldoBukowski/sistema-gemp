@@ -411,6 +411,8 @@ export async function POST(req) {
     }, { skipWrite: readOnly });
     return NextResponse.json({ ok: true, ...result });
   } catch (err) {
-    return NextResponse.json({ error: err.message }, { status: err.status || 500 });
+    return NextResponse.json(
+      { error: err.message, ...(err.code ? { code: err.code } : {}) },
+      { status: err.status || 500 });
   }
 }

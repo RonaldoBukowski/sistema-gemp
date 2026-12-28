@@ -1,7 +1,11 @@
 // Teste da persistência em Blob privado com mock fiel ao comportamento
 // que quebrou em produção:
 // - get() sem useCache:false devolve snapshot velho (cache da CDN);
-// - put() com ifMatch velho falha 412; ifNoneMatch:"*" falha se existe;
+// - get() devolve etag FRACO do header da CDN (W/"vN"): ifMatch com ele
+//   nunca casa (comparação forte) — era o bug que travava todo salvamento;
+// - head() devolve o etag forte da API ('"vN"'), que é o que ifMatch aceita;
+// - put() IGNORA ifNoneMatch (não existe nas opções do put no SDK real);
+//   create-only de verdade é allowOverwrite:false, que falha se já existe;
 // - escrita concorrente (sync do Google) no meio da importação.
 // Rode: node scripts/test-store-blob.mjs
 process.env.BLOB_READ_WRITE_TOKEN = "mock-token";
@@ -22,13 +26,19 @@ const blob = {
   body: null, etag: null, version: 0,
   cachedBody: null, cachedEtag: null, // snapshot do "CDN"
   onNextPut: null, failPuts: false, sawUseCacheFalse: false, putCount: 0,
+  async head(path) {
+    if (blob.body === null)
+      throw Object.assign(new Error("The requested blob does not exist"), { name: "BlobNotFoundError" });
+    return { etag: blob.etag, pathname: path, size: blob.body.length };
+  },
   async get(path, opts = {}) {
     if (opts.useCache === false) blob.sawUseCacheFalse = true;
     const useCache = opts.useCache !== false;
     const body = useCache && blob.cachedBody !== null ? blob.cachedBody : blob.body;
     const etag = useCache && blob.cachedBody !== null ? blob.cachedEtag : blob.etag;
     if (body === null) return null;
-    return { stream: new Response(body).body, blob: { etag, pathname: path } };
+    // header HTTP da CDN: etag fraco, como na resposta comprimida real
+    return { stream: new Response(body).body, blob: { etag: `W/${etag}`, pathname: path } };
   },
   async put(path, body, opts = {}) {
     blob.putCount++;
@@ -36,10 +46,12 @@ const blob = {
       throw Object.assign(new Error("cacheControlMaxAge must be at least 60"), { status: 400 });
     if (blob.failPuts) throw Object.assign(new Error("blob indisponível"), { status: 500 });
     if (blob.onNextPut) { const hook = blob.onNextPut; blob.onNextPut = null; hook(); }
-    if (opts.ifNoneMatch === "*" && blob.body !== null)
-      throw Object.assign(new Error("Precondition Failed: já existe"), { status: 412 });
+    // ifNoneMatch é ignorado pelo SDK real no put — não proteger nada aqui
+    if (opts.allowOverwrite === false && blob.body !== null)
+      throw Object.assign(new Error("Blob already exists"), { name: "BlobError" });
     if (opts.ifMatch && opts.ifMatch !== blob.etag)
-      throw Object.assign(new Error("Precondition Failed: etag"), { status: 412 });
+      throw Object.assign(new Error("Precondition failed: ETag mismatch."),
+        { name: "BlobPreconditionFailedError" });
     blob.version++;
     blob.body = String(body);
     blob.etag = `"v${blob.version}"`;
@@ -127,6 +139,8 @@ try {
 } catch (err) { threw = err; }
 blob.failPuts = false;
 assert(threw && threw.status === 502, `falha de gravação lança erro 502 (veio ${threw?.status})`);
+assert(/\[código: [a-z0-9_]+\]/.test(threw.message) && threw.code,
+  `erro traz código de diagnóstico visível (${threw.message})`);
 state = await readState();
 assert(state.members.length === 45 && !state.members.some((m) => m.name === "Não Deve Entrar"),
   "estado intacto após falha de gravação");
@@ -145,5 +159,21 @@ try { await mutateState((s) => { s.notices.push({ id: uid("av_"), title: "x" });
 catch (err) { threw = err; }
 blob.put = realPut;
 assert(threw && threw.status === 502, "conflito persistente lança erro 502 em vez de sobrescrever");
+
+// seed NUNCA sobrescreve estado existente, mesmo se uma leitura vier
+// vazia: simula get/head dizendo "não existe" uma vez com estado real
+// gravado — o createOnly (allowOverwrite:false) deve falhar e a leitura
+// seguinte recuperar os 45 membros intactos.
+const realHead = blob.head.bind(blob), realGet = blob.get.bind(blob);
+let blindOnce = true;
+blob.head = async (path) => {
+  if (blindOnce) { blindOnce = false;
+    throw Object.assign(new Error("The requested blob does not exist"), { name: "BlobNotFoundError" }); }
+  return realHead(path);
+};
+state = await readState();
+blob.head = realHead;
+assert(state.members.length === 45,
+  `leitura vazia transitória não semeia por cima do estado real (veio ${state.members.length})`);
 
 console.log(`\nTODOS OS TESTES PASSARAM (${assertCount} verificações)`);
