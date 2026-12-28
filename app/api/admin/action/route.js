@@ -168,27 +168,54 @@ export async function POST(req) {
           return { ok: true };
         }
         case "createCharge": {
-          const amount = Number(data.amount);
-          if (!data.description || !(amount > 0)) fail("Informe descrição e valor da contribuição.");
+          const formAmount = Number(data.amount) || 0;
+          if (!data.description) fail("Informe a descrição da contribuição.");
           const referenceMonth = isValidMonthKey(data.referenceMonth) ? data.referenceMonth : null;
-          const targets = data.allMembers
-            ? s.members.filter((m) => m.active !== false)
-            : s.members.filter((m) => m.id === data.memberId);
-          if (!targets.length) fail("Nenhum membro selecionado (cadastre membros ativos primeiro).");
-          const created = [];
-          let skipped = 0;
-          for (const m of targets) {
-            // mês de referência não duplica para o mesmo membro
-            if (referenceMonth && s.charges.some((c) => c.memberId === m.id &&
-                c.referenceMonth === referenceMonth && c.status !== "cancelada")) { skipped++; continue; }
-            const charge = { id: uid("cob_"), memberId: m.id, description: String(data.description).slice(0, 140),
-              amount, dueDate: data.dueDate || null, status: "pendente",
-              referenceMonth, receipt: null, confirmationMethod: null,
-              createdAt: new Date().toISOString(), paidAt: null };
-            s.charges.push(charge);
-            created.push(charge);
+          // grupos de geração: pagantes (valor próprio ou padrão) e/ou
+          // especiais (valor estipulado no formulário; em branco, o
+          // valor fixado no cadastro de cada especial). Sem grupo,
+          // lança para o membro selecionado pelo valor do formulário.
+          // allMembers (versões antigas) equivale a pagantes.
+          const forPagantes = Boolean(data.forPagantes || data.allMembers);
+          const forEspeciais = Boolean(data.forEspeciais);
+          const active = s.members.filter((m) => m.active !== false);
+          const groups = [];
+          if (forPagantes) groups.push({ key: "pagantes",
+            members: active.filter((m) => contributionTypeOf(m) === "pagante"),
+            amountFor: (m) => monthlyAmountFor(m, s.settings) });
+          if (forEspeciais) groups.push({ key: "especiais",
+            members: active.filter((m) => contributionTypeOf(m) === "especial"),
+            amountFor: (m) => formAmount > 0 ? formAmount : monthlyAmountFor(m, s.settings) });
+          if (!groups.length) {
+            if (!(formAmount > 0)) fail("Informe o valor da contribuição.");
+            groups.push({ key: "membro",
+              members: active.filter((m) => m.id === data.memberId),
+              amountFor: () => formAmount });
           }
-          return { created: created.length, skipped, charges: created.map(adminCharge) };
+          if (!groups.some((g) => g.members.length))
+            fail("Nenhum membro selecionado (cadastre membros ativos primeiro).");
+          const created = [];
+          let skipped = 0, skippedNoAmount = 0;
+          const createdByGroup = {};
+          for (const g of groups) {
+            createdByGroup[g.key] = 0;
+            for (const m of g.members) {
+              const amount = g.amountFor(m);
+              if (!(amount > 0)) { skippedNoAmount++; continue; }
+              // mês de referência não duplica para o mesmo membro
+              if (referenceMonth && s.charges.some((c) => c.memberId === m.id &&
+                  c.referenceMonth === referenceMonth && c.status !== "cancelada")) { skipped++; continue; }
+              const charge = { id: uid("cob_"), memberId: m.id, description: String(data.description).slice(0, 140),
+                amount, dueDate: data.dueDate || null, status: "pendente",
+                referenceMonth, receipt: null, confirmationMethod: null,
+                createdAt: new Date().toISOString(), paidAt: null };
+              s.charges.push(charge);
+              created.push(charge);
+              createdByGroup[g.key]++;
+            }
+          }
+          return { created: created.length, skipped, skippedNoAmount,
+            createdByGroup, charges: created.map(adminCharge) };
         }
         case "setChargeStatus": {
           const c = s.charges.find((x) => x.id === data.id);
@@ -197,6 +224,9 @@ export async function POST(req) {
           const wasPaid = c.status === "paga";
           c.status = data.status;
           c.paidAt = data.status === "paga" ? (c.paidAt || new Date().toISOString()) : null;
+          if (data.status === "cancelada" && c.receipt?.status === "aguardando") {
+            c.receipt = { ...c.receipt, status: "recusado", reviewedAt: new Date().toISOString() };
+          }
           if (data.status === "paga") {
             c.confirmationMethod = c.confirmationMethod || "manual";
             if (c.receipt?.status === "aguardando") {

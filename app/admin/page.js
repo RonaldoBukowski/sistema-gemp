@@ -22,7 +22,7 @@ export default function Admin() {
   const [importPreview, setImportPreview] = useState(null);
   const [shiftMonth, setShiftMonth] = useState(currentMonthKey());
   const [shiftPer, setShiftPer] = useState({ perEntidade: "", perCambao: "" });
-  const [chargeForm, setChargeForm] = useState({ description: "Contribuição", amount: "", dueDate: "", memberId: "", allMembers: false, referenceMonth: currentMonthKey() });
+  const [chargeForm, setChargeForm] = useState({ description: "Contribuição", amount: "", dueDate: "", memberId: "", forPagantes: false, forEspeciais: false, referenceMonth: currentMonthKey() });
   const [genMonth, setGenMonth] = useState(currentMonthKey());
   const [delMonth, setDelMonth] = useState(currentMonthKey());
   const [specialInputs, setSpecialInputs] = useState({});
@@ -89,6 +89,7 @@ export default function Admin() {
     if (!state) return null;
     const paidRegs = state.registrations.filter((r) => r.status === "confirmada");
     const paidCharges = state.charges.filter((c) => c.status === "paga");
+    const validCharges = state.charges.filter((c) => c.status !== "cancelada");
     const byEvent = {};
     paidRegs.forEach((r) => { byEvent[r.eventId] = (byEvent[r.eventId] || 0) + r.amount; });
     const byMonth = {};
@@ -99,7 +100,7 @@ export default function Admin() {
       totalEvents: paidRegs.reduce((a, r) => a + r.amount, 0),
       totalCharges: paidCharges.reduce((a, c) => a + c.amount, 0),
       pendingRegs: state.registrations.filter((r) => r.status === "pendente"),
-      pendingCharges: state.charges.filter((c) => c.status === "pendente"),
+      pendingCharges: validCharges.filter((c) => c.status === "pendente"),
       byEvent, byMonth,
     };
   }, [state]);
@@ -129,6 +130,8 @@ export default function Admin() {
   if (!state) return <p className="muted">Carregando…</p>;
   const eventTitle = (id) => state.events.find((e) => e.id === id)?.title || "(evento removido)";
   const memberName = (id) => state.members.find((m) => m.id === id)?.name || "(membro removido)";
+  const validCharges = state.charges.filter((c) => c.status !== "cancelada");
+  const memberType = (id) => state.members.find((m) => m.id === id)?.contributionType || "pagante";
 
   return (
     <>
@@ -139,8 +142,8 @@ export default function Admin() {
         {error && <div className="error">{error}</div>}
         {msg && <div className="success">{msg}</div>}
         <div className="tabs">{TABS.map((t) => <button key={t} className={tab === t ? "on" : ""} onClick={() => { setTab(t); window.scrollTo({ top: 0 }); }}>
-          {t}{t === "Contribuições" && state.charges.some((c) => c.receipt?.status === "aguardando")
-            ? ` (${state.charges.filter((c) => c.receipt?.status === "aguardando").length})` : ""}</button>)}</div>
+          {t}{t === "Contribuições" && validCharges.some((c) => c.receipt?.status === "aguardando")
+            ? ` (${validCharges.filter((c) => c.receipt?.status === "aguardando").length})` : ""}</button>)}</div>
       </div>
 
       {tab === "Resumo" && report && (
@@ -163,7 +166,7 @@ export default function Admin() {
               ⬇ CSV de inscrições</button>
             <button className="btn ghost narrow" onClick={() => downloadCsv("contribuicoes.csv",
               [["Membro", "Descrição", "Valor", "Vencimento", "Status", "Criada em", "Paga em"],
-               ...state.charges.map((c) => [memberName(c.memberId), c.description, c.amount, c.dueDate || "", c.status, c.createdAt, c.paidAt || ""])])}>
+               ...validCharges.map((c) => [memberName(c.memberId), c.description, c.amount, c.dueDate || "", c.status, c.createdAt, c.paidAt || ""])])}>
               ⬇ CSV de contribuições</button>
           </div>
         </>
@@ -442,10 +445,16 @@ export default function Admin() {
               <label>Vencimento<input type="date" value={chargeForm.dueDate} onChange={(e) => setChargeForm({ ...chargeForm, dueDate: e.target.value })} /></label>
             </div>
             <label style={{ display: "flex", gap: 8, alignItems: "center" }}>
-              <input type="checkbox" style={{ width: "auto" }} checked={chargeForm.allMembers} onChange={(e) => setChargeForm({ ...chargeForm, allMembers: e.target.checked })} />
-              Gerar para todos os membros ativos
+              <input type="checkbox" style={{ width: "auto" }} checked={chargeForm.forPagantes} onChange={(e) => setChargeForm({ ...chargeForm, forPagantes: e.target.checked })} />
+              Gerar para membros pagantes
             </label>
-            {!chargeForm.allMembers && (
+            <p className="muted small" style={{ marginTop: -6 }}>Lança somente para quem está como <b>Pagante</b> no cadastro, pelo valor próprio de cada um ou, em branco, pelo valor padrão das Configurações.</p>
+            <label style={{ display: "flex", gap: 8, alignItems: "center" }}>
+              <input type="checkbox" style={{ width: "auto" }} checked={chargeForm.forEspeciais} onChange={(e) => setChargeForm({ ...chargeForm, forEspeciais: e.target.checked })} />
+              Gerar para membros especiais
+            </label>
+            <p className="muted small" style={{ marginTop: -6 }}>Lança o valor estipulado acima somente para quem está como <b>Especial</b> no cadastro; com o valor em branco, usa o valor fixado de cada especial.</p>
+            {!chargeForm.forPagantes && !chargeForm.forEspeciais && (
               <label>Membro<select value={chargeForm.memberId} onChange={(e) => setChargeForm({ ...chargeForm, memberId: e.target.value })}>
                 <option value="">Selecione…</option>
                 {state.members.filter((m) => m.active !== false).map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
@@ -453,8 +462,34 @@ export default function Admin() {
             )}
             <label>Mês de referência (opcional)<input type="month" value={chargeForm.referenceMonth}
               onChange={(e) => setChargeForm({ ...chargeForm, referenceMonth: e.target.value })} /></label>
-            <button className="btn" onClick={() => action("createCharge", chargeForm, "Contribuição(ões) criada(s).")}>Gerar contribuição</button>
+            <button className="btn" onClick={async () => {
+              const d = await action("createCharge", chargeForm);
+              if (d) setMsg(`Contribuição(ões) criada(s): ${d.created}` +
+                (d.createdByGroup?.pagantes ? ` · ${d.createdByGroup.pagantes} pagante(s)` : "") +
+                (d.createdByGroup?.especiais ? ` · ${d.createdByGroup.especiais} especial(is)` : "") +
+                (d.skipped ? ` · ${d.skipped} já existia(m) no mês` : "") +
+                (d.skippedNoAmount ? ` · ${d.skippedNoAmount} sem valor definido` : "") + ".");
+            }}>Gerar contribuição</button>
           </div>
+          {[["pagante", "MEMBROS PAGANTES"], ["especial", "MEMBROS ESPECIAIS"]].map(([type, title]) => {
+            const rows = validCharges.filter((c) => memberType(c.memberId) === type);
+            return (
+              <div className="card" key={type}>
+                <h3>{title}</h3>
+                {rows.length ? (
+                  <table><thead><tr><th>Nome</th><th>Mês</th><th>Valor</th><th>Status</th></tr></thead>
+                    <tbody>{rows.map((c) => (
+                      <tr key={c.id}><td>{memberName(c.memberId)}<br /><span className="muted small">{c.description}</span></td>
+                        <td>{c.referenceMonth ? monthLabel(c.referenceMonth) : "—"}</td>
+                        <td>{fmtMoney(c.amount)}</td>
+                        <td><span className={`badge ${c.receipt?.status === "aguardando" ? "aguardando" : c.status}`}>
+                          {c.receipt?.status === "aguardando" ? "aguardando baixa" : c.status}</span></td></tr>
+                    ))}</tbody></table>
+                ) : <p className="muted small">Nenhum lançamento válido para este grupo.</p>}
+                <p className="muted small">{rows.length} lançamento(s) válido(s) · total {fmtMoney(rows.reduce((a, c) => a + (c.amount || 0), 0))} · em aberto {fmtMoney(rows.filter((c) => c.status === "pendente").reduce((a, c) => a + (c.amount || 0), 0))} · pago {fmtMoney(rows.filter((c) => c.status === "paga").reduce((a, c) => a + (c.amount || 0), 0))}.</p>
+              </div>
+            );
+          })}
           <div className="card">
             <h3>Gerar contribuições do mês</h3>
             <p className="muted small">Gera a contribuição mensal de todos os membros ativos conforme a classificação:
@@ -469,7 +504,7 @@ export default function Admin() {
             </div>
           </div>
           {(() => {
-            const monthCharges = state.charges.filter((c) => c.referenceMonth === delMonth && c.status !== "cancelada");
+            const monthCharges = validCharges.filter((c) => c.referenceMonth === delMonth && c.status !== "cancelada");
             const open = monthCharges.filter((c) => c.status !== "paga");
             const paid = monthCharges.filter((c) => c.status === "paga");
             const total = monthCharges.reduce((a, c) => a + (c.amount || 0), 0);
@@ -489,11 +524,11 @@ export default function Admin() {
               </div>
             );
           })()}
-          {state.charges.some((c) => c.receipt?.status === "aguardando") && (
-            <div className="error">🧾 {state.charges.filter((c) => c.receipt?.status === "aguardando").length} comprovante(s) aguardando conferência abaixo.</div>
+          {validCharges.some((c) => c.receipt?.status === "aguardando") && (
+            <div className="error">🧾 {validCharges.filter((c) => c.receipt?.status === "aguardando").length} comprovante(s) aguardando conferência abaixo.</div>
           )}
           <table><thead><tr><th>Membro</th><th>Descrição</th><th>Valor</th><th>Status</th><th>Ações</th></tr></thead>
-            <tbody>{state.charges.map((c) => (
+            <tbody>{validCharges.map((c) => (
               <tr key={c.id}><td>{memberName(c.memberId)}</td><td>{c.description}{c.dueDate ? <><br /><span className="muted small">vence {fmtDate(c.dueDate)}</span></> : ""}</td>
                 <td>{fmtMoney(c.amount)}</td>
                 <td><span className={`badge ${c.receipt?.status === "aguardando" ? "aguardando" : c.status}`}>

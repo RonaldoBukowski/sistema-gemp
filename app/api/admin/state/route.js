@@ -10,7 +10,9 @@ export async function GET(req) {
     settings: safeSettings(s.settings),
     events: [...s.events].sort((a, b) => new Date(a.startsAt) - new Date(b.startsAt)),
     members: s.members.map(safeMember),
-    charges: [...s.charges].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt)).map(adminCharge),
+    // cancelados ficam no estado, mas invisíveis no Admin
+    charges: s.charges.filter((c) => c.status !== "cancelada")
+      .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt)).map(adminCharge),
     registrations: [...s.registrations].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt)),
     notices: [...s.notices].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt)),
     shifts: [...(s.shifts || [])].sort((a, b) => String(b.month).localeCompare(String(a.month))),
